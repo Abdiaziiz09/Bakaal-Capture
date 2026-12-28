@@ -462,18 +462,7 @@ class OverlayService : Service() {
             if (isMenuOpen) toggleMenu(false)
         } else {
             isAnswerCardHiddenByUser = false
-            if (isAutoAnswering && !isAnswerInFlight) {
-                lastFrameSignature = null
-                val loadingMsg = if (OverlayStateBus.aiProvider == "local") {
-                    "Analyzing screen offline (Gemma)..."
-                } else {
-                    "Analyzing screen..."
-                }
-                showAnswerCard(loadingMsg)
-                runSingleAnswerPass()
-            } else {
-                card.visibility = View.VISIBLE
-            }
+            card.visibility = View.VISIBLE
         }
     }
 
@@ -516,24 +505,9 @@ class OverlayService : Service() {
     }
 
     private fun performAnswers() {
-        if (OverlayStateBus.aiProvider == "local" && OverlayStateBus.localModelPath.isBlank()) {
-            showAnswerCard("Offline model not selected. Open Settings > AI Answers to pick your Gemma .litertlm file.")
-            return
-        }
-        if (OverlayStateBus.aiProvider == "gemini" && OverlayStateBus.geminiApiKey.isBlank()) {
-            showAnswerCard("Gemini API key is not set. Add it in Settings > AI Answers.")
-            return
-        }
-        if (!captureManager.hasProjection() || !captureManager.startLiveCaptureSession()) {
-            requestProjectionRefresh("answers")
-            return
-        }
-
-        lastFrameSignature = null
-        isAnswerCardHiddenByUser = false
-        isAutoAnswering = true
+        isAutoAnswering = false
         updateAnswersButtonAppearance()
-        runSingleAnswerPass()
+        triggerManualAnalyze()
     }
 
     private fun runSingleAnswerPass() {
@@ -579,11 +553,17 @@ class OverlayService : Service() {
                 showAnswerCard(loadingMsg)
 
                 AnswerEngine.analyzeScreen(
+                    context = this,
                     bitmap = bitmap,
                     provider = OverlayStateBus.aiProvider,
                     localModelPath = OverlayStateBus.localModelPath,
                     apiKey = OverlayStateBus.geminiApiKey,
-                    answerMode = OverlayStateBus.answerMode
+                    answerMode = OverlayStateBus.answerMode,
+                    onProgress = { partial ->
+                        if (isAutoAnswering && !isAnswerCardHiddenByUser) {
+                            showAnswerCard(partial)
+                        }
+                    }
                 ) { _, text ->
                     isAnswerInFlight = false
                     if (isAutoAnswering) {
@@ -682,18 +662,23 @@ class OverlayService : Service() {
                 showAnswerCard(loadingMsg)
 
                 AnswerEngine.analyzeScreen(
+                    context = this,
                     bitmap = bitmap,
                     provider = OverlayStateBus.aiProvider,
                     localModelPath = OverlayStateBus.localModelPath,
                     apiKey = OverlayStateBus.geminiApiKey,
-                    answerMode = OverlayStateBus.answerMode
+                    answerMode = OverlayStateBus.answerMode,
+                    onProgress = { partial ->
+                        if (!isAnswerCardHiddenByUser) {
+                            showAnswerCard(partial)
+                        }
+                    }
                 ) { _, text ->
                     isAnswerInFlight = false
                     if (isAnswerCardHiddenByUser) {
                         answerBodyText?.text = text
                     } else {
                         showAnswerCard(text)
-                        if (isAutoAnswering) scheduleNextAutoAnswer()
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package com.example.overlay_screen_recording
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -19,7 +20,7 @@ import java.net.URL
 
 /**
  * Answers Multiple Choice, True/False, or Written questions from screen Bitmaps.
- * Supports on-device LiteRT-LM (Gemma 4 .litertlm) and optional Gemini Cloud API.
+ * Supports on-device LiteRT-LM (Gemma 4 .litertlm) with live streaming and Gemini Cloud API.
  */
 object AnswerEngine {
 
@@ -36,15 +37,24 @@ object AnswerEngine {
     private var cachedModelPath: String = ""
 
     fun analyzeScreen(
+        context: Context,
         bitmap: Bitmap,
         provider: String,
         localModelPath: String,
         apiKey: String,
         answerMode: String,
+        onProgress: ((String) -> Unit)? = null,
         onResult: (Boolean, String) -> Unit
     ) {
         if (provider == "local") {
-            analyzeWithLocalModel(bitmap, localModelPath, answerMode, onResult)
+            analyzeWithLocalModel(
+                context = context.applicationContext,
+                bitmap = bitmap,
+                modelPath = localModelPath,
+                answerMode = answerMode,
+                onProgress = onProgress,
+                onResult = onResult
+            )
         } else {
             analyzeWithGeminiApi(bitmap, apiKey, answerMode, onResult)
         }
@@ -54,7 +64,7 @@ object AnswerEngine {
         synchronized(engineLock) {
             try {
                 cachedEngine?.close()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             cachedEngine = null
             cachedModelPath = ""
@@ -62,27 +72,40 @@ object AnswerEngine {
     }
 
     private fun analyzeWithLocalModel(
+        context: Context,
         bitmap: Bitmap,
         modelPath: String,
         answerMode: String,
+        onProgress: ((String) -> Unit)?,
         onResult: (Boolean, String) -> Unit
     ) {
         if (modelPath.isBlank() || !File(modelPath).exists()) {
             bitmap.recycle()
             onResult(
                 false,
-                "Offline model not selected. Go to Settings > AI Answers and pick your Gemma .litertlm file."
+                "Offline model not found. Go to Settings > AI Answers and select your Gemma .litertlm file."
             )
             return
         }
 
         Thread({
             try {
-                // Downscale aggressively for fast mobile vision inference (<= 512px)
-                val jpegBytes = compressBitmapForUpload(bitmap, maxEdge = 512, quality = 80)
+                // Keep text readable on tall phone screens while staying fast
+                val jpegBytes = compressBitmapForUpload(bitmap, maxEdge = 768, quality = 82)
                 bitmap.recycle()
 
-                val engine = getOrCreateEngine(modelPath)
+                val needsInit = cachedEngine == null || cachedModelPath != modelPath
+                if (needsInit) {
+                    mainHandler.post {
+                        onProgress?.invoke("Loading Gemma model (first time may take 20-40s)...")
+                    }
+                }
+
+                val engine = getOrCreateEngine(context, modelPath)
+                mainHandler.post {
+                    onProgress?.invoke("Reading screen with Gemma...")
+                }
+
                 val prompt = buildPrompt(answerMode)
                 val answerBuilder = StringBuilder()
 
@@ -93,7 +116,14 @@ object AnswerEngine {
                             Content.Text(prompt)
                         )
                         conversation.sendMessageAsync(contents).collect { message ->
-                            answerBuilder.append(message.toString())
+                            val chunk = message.toString()
+                            if (chunk.isNotEmpty()) {
+                                answerBuilder.append(chunk)
+                                val current = answerBuilder.toString().trim()
+                                if (current.isNotEmpty()) {
+                                    mainHandler.post { onProgress?.invoke(current) }
+                                }
+                            }
                         }
                     }
                 }
@@ -104,19 +134,19 @@ object AnswerEngine {
                 } else {
                     mainHandler.post { onResult(true, resultText) }
                 }
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 try {
                     if (!bitmap.isRecycled) bitmap.recycle()
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                 }
                 mainHandler.post {
-                    onResult(false, "Local model error: ${e.message ?: "Unknown error"}")
+                    onResult(false, "Local model error: ${t.message ?: t.javaClass.simpleName}")
                 }
             }
         }, "LocalLlmThread").start()
     }
 
-    private fun getOrCreateEngine(modelPath: String): Engine {
+    private fun getOrCreateEngine(context: Context, modelPath: String): Engine {
         synchronized(engineLock) {
             val existing = cachedEngine
             if (existing != null && cachedModelPath == modelPath) {
@@ -124,23 +154,26 @@ object AnswerEngine {
             }
             try {
                 existing?.close()
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
             cachedEngine = null
             cachedModelPath = ""
 
+            val cachePath = context.cacheDir.absolutePath
             val engine = try {
                 val gpuConfig = EngineConfig(
                     modelPath = modelPath,
                     backend = Backend.GPU(),
-                    visionBackend = Backend.GPU()
+                    visionBackend = Backend.GPU(),
+                    cacheDir = cachePath
                 )
                 Engine(gpuConfig).apply { initialize() }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 val cpuConfig = EngineConfig(
                     modelPath = modelPath,
                     backend = Backend.CPU(),
-                    visionBackend = Backend.CPU()
+                    visionBackend = Backend.CPU(),
+                    cacheDir = cachePath
                 )
                 Engine(cpuConfig).apply { initialize() }
             }
@@ -175,13 +208,13 @@ object AnswerEngine {
                 val prompt = buildPrompt(answerMode)
                 val responseText = callGeminiApi(apiKey.trim(), base64Image, prompt)
                 mainHandler.post { onResult(true, responseText) }
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 try {
                     if (!bitmap.isRecycled) bitmap.recycle()
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                 }
                 mainHandler.post {
-                    onResult(false, e.message ?: "Failed to analyze screen")
+                    onResult(false, t.message ?: "Failed to analyze screen")
                 }
             }
         }, "AnswerEngineThread").start()
