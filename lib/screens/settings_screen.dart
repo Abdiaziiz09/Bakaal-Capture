@@ -19,6 +19,7 @@ class SettingsScreen extends StatefulWidget {
   final ValueChanged<double> onIconAlphaChanged;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final VoidCallback onPickLocalModel;
+  final VoidCallback onDownloadLocalModel;
   final VoidCallback onGetAiStudioKey;
   final void Function(String provider, String apiKey, String answerMode)
   onAiSettingsChanged;
@@ -41,6 +42,7 @@ class SettingsScreen extends StatefulWidget {
     required this.onIconAlphaChanged,
     required this.onThemeModeChanged,
     required this.onPickLocalModel,
+    required this.onDownloadLocalModel,
     required this.onGetAiStudioKey,
     required this.onAiSettingsChanged,
   });
@@ -205,22 +207,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xs),
-                  FilledButton.tonalIcon(
-                    onPressed: widget.isPickingModel
-                        ? null
-                        : widget.onPickLocalModel,
-                    icon: widget.isPickingModel
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.file_open),
-                    label: Text(
-                      widget.isPickingModel
-                          ? 'Importing model...'
-                          : 'Select Model File (.litertlm)',
-                    ),
+                  Wrap(
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: widget.isPickingModel
+                            ? null
+                            : widget.onPickLocalModel,
+                        icon: widget.isPickingModel
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.file_open),
+                        label: Text(
+                          widget.isPickingModel
+                              ? 'Importing model...'
+                              : 'Select Model File (.litertlm)',
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: widget.onDownloadLocalModel,
+                        icon: const Icon(Icons.download, size: 18),
+                        label: const Text('Download Gemma 4 E2B'),
+                      ),
+                    ],
                   ),
                 ] else ...[
                   TextField(

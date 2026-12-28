@@ -462,9 +462,17 @@ class OverlayService : Service() {
             if (isMenuOpen) toggleMenu(false)
         } else {
             isAnswerCardHiddenByUser = false
-            card.visibility = View.VISIBLE
             if (isAutoAnswering && !isAnswerInFlight) {
+                lastFrameSignature = null
+                val loadingMsg = if (OverlayStateBus.aiProvider == "local") {
+                    "Analyzing screen offline (Gemma)..."
+                } else {
+                    "Analyzing screen..."
+                }
+                showAnswerCard(loadingMsg)
                 runSingleAnswerPass()
+            } else {
+                card.visibility = View.VISIBLE
             }
         }
     }
@@ -539,6 +547,7 @@ class OverlayService : Service() {
         isAnswerInFlight = true
         root.visibility = View.GONE
         answerCardView?.visibility = View.GONE
+        captureManager.flushLiveFrames()
 
         mainHandler.postDelayed({
             captureManager.grabLiveFrame { bitmap, error ->
@@ -562,16 +571,12 @@ class OverlayService : Service() {
                 }
                 lastFrameSignature = sig
 
-                if (answerBodyText?.text.isNullOrBlank()) {
-                    val loadingMsg = if (OverlayStateBus.aiProvider == "local") {
-                        "Analyzing screen offline (Gemma)..."
-                    } else {
-                        "Analyzing screen..."
-                    }
-                    showAnswerCard(loadingMsg)
+                val loadingMsg = if (OverlayStateBus.aiProvider == "local") {
+                    "Analyzing screen offline (Gemma)..."
                 } else {
-                    answerCardView?.visibility = View.VISIBLE
+                    "Analyzing screen..."
                 }
+                showAnswerCard(loadingMsg)
 
                 AnswerEngine.analyzeScreen(
                     bitmap = bitmap,
@@ -595,7 +600,7 @@ class OverlayService : Service() {
     }
 
     private fun computeFrameSignature(bitmap: Bitmap): IntArray {
-        val grid = 16
+        val grid = 24
         val sig = IntArray(grid * grid)
         val stepX = (bitmap.width / grid).coerceAtLeast(1)
         val stepY = (bitmap.height / grid).coerceAtLeast(1)
@@ -623,8 +628,8 @@ class OverlayService : Service() {
                 diffCount++
             }
         }
-        // Consider identical if >= 96% of sampled points match
-        return diffCount <= (a.size * 0.04).toInt()
+        // Consider identical only if >= 98% of sampled points match
+        return diffCount <= (a.size * 0.02).toInt()
     }
 
     private fun scheduleNextAutoAnswer() {
@@ -632,6 +637,67 @@ class OverlayService : Service() {
         if (isAutoAnswering) {
             mainHandler.postDelayed(autoAnswerRunnable, 2000L)
         }
+    }
+
+    private fun triggerManualAnalyze() {
+        if (isAnswerInFlight) return
+        if (OverlayStateBus.aiProvider == "local" && OverlayStateBus.localModelPath.isBlank()) {
+            showAnswerCard("Offline model not selected. Open Settings > AI Answers to pick your Gemma .litertlm file.")
+            return
+        }
+        if (OverlayStateBus.aiProvider == "gemini" && OverlayStateBus.geminiApiKey.isBlank()) {
+            showAnswerCard("Gemini API key is not set. Add it in Settings > AI Answers.")
+            return
+        }
+        if (!captureManager.hasProjection() || !captureManager.startLiveCaptureSession()) {
+            requestProjectionRefresh("answers")
+            return
+        }
+
+        mainHandler.removeCallbacks(autoAnswerRunnable)
+        lastFrameSignature = null
+        isAnswerCardHiddenByUser = false
+        val root = overlayRoot ?: return
+        isAnswerInFlight = true
+        root.visibility = View.GONE
+        answerCardView?.visibility = View.GONE
+        captureManager.flushLiveFrames()
+
+        mainHandler.postDelayed({
+            captureManager.grabLiveFrame { bitmap, error ->
+                root.visibility = View.VISIBLE
+                if (bitmap == null) {
+                    isAnswerInFlight = false
+                    showAnswerCard("Screen capture failed: ${error ?: "Unknown error"}")
+                    if (isAutoAnswering) scheduleNextAutoAnswer()
+                    return@grabLiveFrame
+                }
+
+                lastFrameSignature = computeFrameSignature(bitmap)
+                val loadingMsg = if (OverlayStateBus.aiProvider == "local") {
+                    "Analyzing screen offline (Gemma)..."
+                } else {
+                    "Analyzing screen..."
+                }
+                showAnswerCard(loadingMsg)
+
+                AnswerEngine.analyzeScreen(
+                    bitmap = bitmap,
+                    provider = OverlayStateBus.aiProvider,
+                    localModelPath = OverlayStateBus.localModelPath,
+                    apiKey = OverlayStateBus.geminiApiKey,
+                    answerMode = OverlayStateBus.answerMode
+                ) { _, text ->
+                    isAnswerInFlight = false
+                    if (isAnswerCardHiddenByUser) {
+                        answerBodyText?.text = text
+                    } else {
+                        showAnswerCard(text)
+                        if (isAutoAnswering) scheduleNextAutoAnswer()
+                    }
+                }
+            }
+        }, 120L)
     }
 
     private fun stopAutoAnswers() {
@@ -692,6 +758,17 @@ class OverlayService : Service() {
         }
         answerTitleText = title
 
+        val analyzeBtn = TextView(this).apply {
+            this.text = "Analyze"
+            setTextColor(Color.parseColor("#FF34D399"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dpToPx(8), dpToPx(4), dpToPx(8), dpToPx(4))
+            setOnClickListener {
+                triggerManualAnalyze()
+            }
+        }
+
         val stopBtn = TextView(this).apply {
             this.text = "Stop"
             setTextColor(Color.parseColor("#FFEF4444"))
@@ -710,7 +787,7 @@ class OverlayService : Service() {
             setTextColor(Color.parseColor("#FF38BDF8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dpToPx(10), dpToPx(4), dpToPx(10), dpToPx(4))
+            setPadding(dpToPx(8), dpToPx(4), dpToPx(8), dpToPx(4))
             setOnClickListener {
                 val content = answerBodyText?.text?.toString().orEmpty()
                 if (content.isNotBlank()) {
@@ -733,6 +810,7 @@ class OverlayService : Service() {
         }
 
         header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(analyzeBtn)
         header.addView(stopBtn)
         header.addView(copyBtn)
         header.addView(closeBtn)

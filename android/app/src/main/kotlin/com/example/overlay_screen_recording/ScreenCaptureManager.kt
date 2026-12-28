@@ -136,6 +136,13 @@ class ScreenCaptureManager(
         cleanupScreenshotResources()
     }
 
+    fun flushLiveFrames() {
+        try {
+            imageReader?.acquireLatestImage()?.close()
+        } catch (_: Exception) {
+        }
+    }
+
     fun grabLiveFrame(onComplete: (Bitmap?, String?) -> Unit) {
         if (!isLiveSessionActive && !startLiveCaptureSession()) {
             onComplete(null, "MediaProjection is not active")

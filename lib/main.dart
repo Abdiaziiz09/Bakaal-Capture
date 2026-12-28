@@ -315,6 +315,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           onThemeModeChanged: widget.onThemeModeChanged,
           onGetAiStudioKey: () =>
               _bridge.openUrl('https://aistudio.google.com/apikey'),
+          onDownloadLocalModel: () => _bridge.openUrl(
+            'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm',
+          ),
           onPickLocalModel: () async {
             if (_isPickingModel) return;
             setState(() => _isPickingModel = true);
