@@ -37,6 +37,21 @@ object OverlayStateBus {
     @Volatile
     var videoQuality: String = "1080p"
 
+    @Volatile
+    var aiProvider: String = "local" // "local" | "gemini"
+
+    @Volatile
+    var localModelPath: String = ""
+
+    @Volatile
+    var localModelName: String = ""
+
+    @Volatile
+    var geminiApiKey: String = ""
+
+    @Volatile
+    var answerMode: String = "concise"
+
     fun attachEventSink(sink: EventChannel.EventSink?) {
         eventSink = sink
         emitState()

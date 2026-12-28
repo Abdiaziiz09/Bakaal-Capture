@@ -130,6 +130,11 @@ class OverlayBridge {
     return (await _control.invokeMethod<bool>('openAppSettings')) ?? false;
   }
 
+  Future<bool> openUrl(String url) async {
+    return (await _control.invokeMethod<bool>('openUrl', {'url': url})) ??
+        false;
+  }
+
   Future<void> updateSettings({
     required String audioMode,
     required int iconSizeDp,
@@ -142,6 +147,42 @@ class OverlayBridge {
       'iconAlpha': iconAlpha,
       'videoQuality': videoQuality,
     });
+  }
+
+  Future<Map<String, String>> getAiSettings() async {
+    final map = await _control.invokeMethod<Map<dynamic, dynamic>>(
+      'getAiSettings',
+    );
+    return {
+      'provider': (map?['provider'] as String?) ?? 'local',
+      'localModelPath': (map?['localModelPath'] as String?) ?? '',
+      'localModelName': (map?['localModelName'] as String?) ?? '',
+      'apiKey': (map?['apiKey'] as String?) ?? '',
+      'answerMode': (map?['answerMode'] as String?) ?? 'concise',
+    };
+  }
+
+  Future<void> updateAiSettings({
+    required String provider,
+    required String apiKey,
+    required String answerMode,
+  }) async {
+    await _control.invokeMethod<bool>('updateAiSettings', {
+      'provider': provider,
+      'apiKey': apiKey,
+      'answerMode': answerMode,
+    });
+  }
+
+  Future<Map<String, String>?> pickLocalModel() async {
+    final map = await _control.invokeMethod<Map<dynamic, dynamic>>(
+      'pickLocalModel',
+    );
+    if (map == null) return null;
+    return {
+      'localModelPath': (map['localModelPath'] as String?) ?? '',
+      'localModelName': (map['localModelName'] as String?) ?? '',
+    };
   }
 
   Future<bool> startOverlay({

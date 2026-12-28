@@ -39,6 +39,7 @@ class ScreenCaptureManager(
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var isLiveSessionActive: Boolean = false
     private var recorderEngine: MediaMuxerRecorder? = null
     private var recordingPfd: ParcelFileDescriptor? = null
     private var recordingUri: Uri? = null
@@ -82,9 +83,131 @@ class ScreenCaptureManager(
     fun hasProjection(): Boolean = mediaProjection != null
 
     fun takeScreenshot(onComplete: (Boolean, String?) -> Unit) {
+        captureBitmap { bitmap, error ->
+            if (bitmap == null) {
+                onComplete(false, error ?: "No image frame captured")
+                return@captureBitmap
+            }
+            try {
+                val savedName = saveScreenshotBitmap(bitmap)
+                bitmap.recycle()
+                onComplete(savedName != null, savedName)
+            } catch (e: Exception) {
+                bitmap.recycle()
+                onComplete(false, e.message)
+            }
+        }
+    }
+
+    fun startLiveCaptureSession(): Boolean {
+        val projection = mediaProjection ?: return false
+        if (isLiveSessionActive && virtualDisplay != null && imageReader != null) {
+            return true
+        }
+        cleanupScreenshotResources()
+        return try {
+            val reader = ImageReader.newInstance(
+                screenWidth,
+                screenHeight,
+                PixelFormat.RGBA_8888,
+                2
+            )
+            imageReader = reader
+            virtualDisplay = projection.createVirtualDisplay(
+                "OverlayLiveCapture",
+                screenWidth,
+                screenHeight,
+                screenDensity,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                mainHandler
+            )
+            isLiveSessionActive = true
+            true
+        } catch (_: Exception) {
+            cleanupScreenshotResources()
+            false
+        }
+    }
+
+    fun stopLiveCaptureSession() {
+        isLiveSessionActive = false
+        cleanupScreenshotResources()
+    }
+
+    fun grabLiveFrame(onComplete: (Bitmap?, String?) -> Unit) {
+        if (!isLiveSessionActive && !startLiveCaptureSession()) {
+            onComplete(null, "MediaProjection is not active")
+            return
+        }
+        val reader = imageReader
+        if (reader == null) {
+            onComplete(null, "ImageReader is not active")
+            return
+        }
+
+        // Try acquiring the latest frame immediately; if none queued yet, wait briefly for next frame
+        val immediate = try {
+            reader.acquireLatestImage()
+        } catch (_: Exception) {
+            null
+        }
+
+        if (immediate != null) {
+            decodeImageToBitmap(immediate, onComplete)
+            return
+        }
+
+        val captured = AtomicBoolean(false)
+        reader.setOnImageAvailableListener({ r ->
+            if (!captured.compareAndSet(false, true)) return@setOnImageAvailableListener
+            r.setOnImageAvailableListener(null, null)
+            val img = try {
+                r.acquireLatestImage()
+            } catch (_: Exception) {
+                null
+            }
+            if (img != null) {
+                decodeImageToBitmap(img, onComplete)
+            } else {
+                mainHandler.post { onComplete(null, "No image frame captured") }
+            }
+        }, mainHandler)
+    }
+
+    private fun decodeImageToBitmap(
+        image: android.media.Image,
+        onComplete: (Bitmap?, String?) -> Unit
+    ) {
+        try {
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val rowPadding = rowStride - pixelStride * screenWidth
+
+            val rawBitmap = Bitmap.createBitmap(
+                screenWidth + rowPadding / pixelStride,
+                screenHeight,
+                Bitmap.Config.ARGB_8888
+            )
+            rawBitmap.copyPixelsFromBuffer(buffer)
+            val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, screenWidth, screenHeight)
+            if (rawBitmap != cropped) rawBitmap.recycle()
+
+            mainHandler.post { onComplete(cropped, null) }
+        } catch (e: Exception) {
+            mainHandler.post { onComplete(null, e.message) }
+        } finally {
+            image.close()
+        }
+    }
+
+    fun captureBitmap(onComplete: (Bitmap?, String?) -> Unit) {
         val projection = mediaProjection
         if (projection == null) {
-            onComplete(false, "MediaProjection is not active")
+            onComplete(null, "MediaProjection is not active")
             return
         }
 
@@ -129,16 +252,14 @@ class ScreenCaptureManager(
                         val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, screenWidth, screenHeight)
                         if (rawBitmap != cropped) rawBitmap.recycle()
 
-                        val savedName = saveScreenshotBitmap(cropped)
-                        cropped.recycle()
                         mainHandler.post {
                             cleanupScreenshotResources()
-                            onComplete(savedName != null, savedName)
+                            onComplete(cropped, null)
                         }
                     } catch (e: Exception) {
                         mainHandler.post {
                             cleanupScreenshotResources()
-                            onComplete(false, e.message)
+                            onComplete(null, e.message)
                         }
                     } finally {
                         image.close()
@@ -146,13 +267,13 @@ class ScreenCaptureManager(
                 } else {
                     mainHandler.post {
                         cleanupScreenshotResources()
-                        onComplete(false, "No image frame captured")
+                        onComplete(null, "No image frame captured")
                     }
                 }
             }, mainHandler)
         } catch (e: Exception) {
             cleanupScreenshotResources()
-            onComplete(false, e.message)
+            onComplete(null, e.message)
         }
     }
 
@@ -318,6 +439,7 @@ class ScreenCaptureManager(
     }
 
     private fun cleanupScreenshotResources() {
+        isLiveSessionActive = false
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.close()

@@ -6,9 +6,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -24,6 +27,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.abs
@@ -37,6 +41,8 @@ class OverlayService : Service() {
     companion object {
         const val ACTION_START = "com.example.overlay_screen_recording.ACTION_START"
         const val ACTION_STOP = "com.example.overlay_screen_recording.ACTION_STOP"
+        const val ACTION_UPDATE_APPEARANCE =
+            "com.example.overlay_screen_recording.ACTION_UPDATE_APPEARANCE"
         const val ACTION_PROJECTION_REFRESHED =
             "com.example.overlay_screen_recording.ACTION_PROJECTION_REFRESHED"
         const val EXTRA_RESULT_CODE = "result_code"
@@ -58,10 +64,27 @@ class OverlayService : Service() {
     private var recordMenuLabel: TextView? = null
     private var recordMenuIcon: ImageView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var answerCardView: LinearLayout? = null
+    private var answerTitleText: TextView? = null
+    private var answerStopBtn: TextView? = null
+    private var answerBodyText: TextView? = null
+    private var answerCardParams: WindowManager.LayoutParams? = null
+    private var answersMenuLabel: TextView? = null
+    private var answersMenuIcon: ImageView? = null
 
     private var isMenuOpen = false
     private var isRecording = false
+    private var isAutoAnswering = false
+    private var isAnswerInFlight = false
+    private var isAnswerCardHiddenByUser = false
+    private var lastFrameSignature: IntArray? = null
     private var recordingSeconds = 0
+
+    private val autoAnswerRunnable = Runnable {
+        if (isAutoAnswering && !isAnswerInFlight) {
+            runSingleAnswerPass()
+        }
+    }
 
     private val timerRunnable = object : Runnable {
         override fun run() {
@@ -76,6 +99,20 @@ class OverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val prefs = getSharedPreferences("bakaal_capture_prefs", Context.MODE_PRIVATE)
+        if (OverlayStateBus.aiProvider.isBlank()) {
+            OverlayStateBus.aiProvider = prefs.getString("ai_provider", "local") ?: "local"
+        } else {
+            OverlayStateBus.aiProvider = prefs.getString("ai_provider", "local") ?: "local"
+        }
+        if (OverlayStateBus.localModelPath.isBlank()) {
+            OverlayStateBus.localModelPath = prefs.getString("local_model_path", "") ?: ""
+            OverlayStateBus.localModelName = prefs.getString("local_model_name", "") ?: ""
+        }
+        if (OverlayStateBus.geminiApiKey.isBlank()) {
+            OverlayStateBus.geminiApiKey = prefs.getString("gemini_api_key", "") ?: ""
+        }
+        OverlayStateBus.answerMode = prefs.getString("answer_mode", "concise") ?: "concise"
         captureManager = ScreenCaptureManager(this) {
             // Only reset recording state if OS stopped projection during recording;
             // keep the floating overlay alive so it never unexpectedly disappears.
@@ -94,6 +131,10 @@ class OverlayService : Service() {
         if (intent?.action == ACTION_STOP) {
             stopServiceCleanly()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_UPDATE_APPEARANCE) {
+            applyIconAppearance()
+            return START_STICKY
         }
 
         val notification = buildNotification()
@@ -130,6 +171,7 @@ class OverlayService : Service() {
             when (intent.getStringExtra(CapturePermissionActivity.EXTRA_PENDING_ACTION)) {
                 "screenshot" -> performScreenshot()
                 "record" -> startRecording()
+                "answers" -> performAnswers()
             }
         }
 
@@ -139,9 +181,11 @@ class OverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        stopAutoAnswers()
         mainHandler.removeCallbacks(timerRunnable)
         removeOverlay()
         captureManager.releaseProjection()
+        AnswerEngine.releaseLocalEngine()
         OverlayStateBus.updateOverlayRunning(false)
         super.onDestroy()
     }
@@ -152,7 +196,7 @@ class OverlayService : Service() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            alpha = OverlayStateBus.iconAlpha.coerceIn(0.3f, 1.0f)
+            alpha = OverlayStateBus.iconAlpha.coerceIn(0.1f, 1.0f)
         }
 
         // Floating circular bubble with user's custom logo
@@ -167,10 +211,11 @@ class OverlayService : Service() {
             elevation = dpToPx(6).toFloat()
         }
 
+        val iconPad = (sizePx * 0.16f).toInt().coerceAtLeast(dpToPx(4))
         val icon = ImageView(this).apply {
             setImageResource(R.drawable.ic_overlay_logo)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8))
+            setPadding(iconPad, iconPad, iconPad, iconPad)
         }
 
         val timerText = TextView(this).apply {
@@ -225,6 +270,22 @@ class OverlayService : Service() {
         recordMenuIcon = recIcon
         recordMenuLabel = recLabel
 
+        val answersBtn = createMenuButton(
+            iconRes = android.R.drawable.ic_menu_help,
+            label = "Answers",
+            tint = Color.parseColor("#FFA855F7")
+        ) {
+            toggleMenu(false)
+            if (isAutoAnswering) {
+                stopAutoAnswers()
+                Toast.makeText(this, "Auto-Answers stopped", Toast.LENGTH_SHORT).show()
+            } else {
+                performAnswers()
+            }
+        }
+        answersMenuIcon = answersBtn.getChildAt(0) as? ImageView
+        answersMenuLabel = answersBtn.getChildAt(1) as? TextView
+
         val closeBtn = createMenuButton(
             iconRes = android.R.drawable.ic_menu_close_clear_cancel,
             label = "Close",
@@ -235,6 +296,7 @@ class OverlayService : Service() {
 
         menu.addView(screenshotBtn)
         menu.addView(recBtn)
+        menu.addView(answersBtn)
         menu.addView(closeBtn)
 
         val bubbleParams = LinearLayout.LayoutParams(sizePx, sizePx)
@@ -334,7 +396,14 @@ class OverlayService : Service() {
         var initialTouchX = 0f
         var initialTouchY = 0f
         var isDragging = false
+        var longPressTriggered = false
         val touchSlop = dpToPx(8)
+        val longPressRunnable = Runnable {
+            if (!isDragging) {
+                longPressTriggered = true
+                toggleMenu(!isMenuOpen)
+            }
+        }
 
         target.setOnTouchListener { _, event ->
             when (event.action) {
@@ -344,6 +413,8 @@ class OverlayService : Service() {
                     initialTouchX = event.rawX
                     initialTouchY = event.rawY
                     isDragging = false
+                    longPressTriggered = false
+                    mainHandler.postDelayed(longPressRunnable, 450L)
                     true
                 }
 
@@ -352,6 +423,7 @@ class OverlayService : Service() {
                     val dy = (event.rawY - initialTouchY).toInt()
                     if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
                         isDragging = true
+                        mainHandler.removeCallbacks(longPressRunnable)
                         params.x = initialX + dx
                         params.y = initialY + dy
                         overlayRoot?.let { windowManager.updateViewLayout(it, params) }
@@ -360,13 +432,39 @@ class OverlayService : Service() {
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    if (!isDragging) {
-                        toggleMenu(!isMenuOpen)
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    if (!isDragging && !longPressTriggered) {
+                        if (answerCardView != null) {
+                            toggleAnswerCardVisibility()
+                        } else {
+                            toggleMenu(!isMenuOpen)
+                        }
                     }
                     true
                 }
 
+                MotionEvent.ACTION_CANCEL -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    true
+                }
+
                 else -> false
+            }
+        }
+    }
+
+    private fun toggleAnswerCardVisibility() {
+        val card = answerCardView ?: return
+        if (card.visibility == View.VISIBLE) {
+            isAnswerCardHiddenByUser = true
+            card.visibility = View.GONE
+            mainHandler.removeCallbacks(autoAnswerRunnable)
+            if (isMenuOpen) toggleMenu(false)
+        } else {
+            isAnswerCardHiddenByUser = false
+            card.visibility = View.VISIBLE
+            if (isAutoAnswering && !isAnswerInFlight) {
+                runSingleAnswerPass()
             }
         }
     }
@@ -407,6 +505,326 @@ class OverlayService : Service() {
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
         }, 180L)
+    }
+
+    private fun performAnswers() {
+        if (OverlayStateBus.aiProvider == "local" && OverlayStateBus.localModelPath.isBlank()) {
+            showAnswerCard("Offline model not selected. Open Settings > AI Answers to pick your Gemma .litertlm file.")
+            return
+        }
+        if (OverlayStateBus.aiProvider == "gemini" && OverlayStateBus.geminiApiKey.isBlank()) {
+            showAnswerCard("Gemini API key is not set. Add it in Settings > AI Answers.")
+            return
+        }
+        if (!captureManager.hasProjection() || !captureManager.startLiveCaptureSession()) {
+            requestProjectionRefresh("answers")
+            return
+        }
+
+        lastFrameSignature = null
+        isAnswerCardHiddenByUser = false
+        isAutoAnswering = true
+        updateAnswersButtonAppearance()
+        runSingleAnswerPass()
+    }
+
+    private fun runSingleAnswerPass() {
+        if (!isAutoAnswering || isAnswerInFlight || isAnswerCardHiddenByUser) return
+        if (!captureManager.hasProjection()) {
+            stopAutoAnswers()
+            requestProjectionRefresh("answers")
+            return
+        }
+        val root = overlayRoot ?: return
+        isAnswerInFlight = true
+        root.visibility = View.GONE
+        answerCardView?.visibility = View.GONE
+
+        mainHandler.postDelayed({
+            captureManager.grabLiveFrame { bitmap, error ->
+                root.visibility = View.VISIBLE
+                if (bitmap == null) {
+                    isAnswerInFlight = false
+                    showAnswerCard("Screen capture failed: ${error ?: "Unknown error"}")
+                    scheduleNextAutoAnswer()
+                    return@grabLiveFrame
+                }
+
+                val sig = computeFrameSignature(bitmap)
+                val prevSig = lastFrameSignature
+                if (prevSig != null && isFrameSimilar(prevSig, sig)) {
+                    // Screen did not change: keep current answer and wait 2s
+                    bitmap.recycle()
+                    answerCardView?.visibility = View.VISIBLE
+                    isAnswerInFlight = false
+                    scheduleNextAutoAnswer()
+                    return@grabLiveFrame
+                }
+                lastFrameSignature = sig
+
+                if (answerBodyText?.text.isNullOrBlank()) {
+                    val loadingMsg = if (OverlayStateBus.aiProvider == "local") {
+                        "Analyzing screen offline (Gemma)..."
+                    } else {
+                        "Analyzing screen..."
+                    }
+                    showAnswerCard(loadingMsg)
+                } else {
+                    answerCardView?.visibility = View.VISIBLE
+                }
+
+                AnswerEngine.analyzeScreen(
+                    bitmap = bitmap,
+                    provider = OverlayStateBus.aiProvider,
+                    localModelPath = OverlayStateBus.localModelPath,
+                    apiKey = OverlayStateBus.geminiApiKey,
+                    answerMode = OverlayStateBus.answerMode
+                ) { _, text ->
+                    isAnswerInFlight = false
+                    if (isAutoAnswering) {
+                        if (isAnswerCardHiddenByUser) {
+                            answerBodyText?.text = text
+                        } else {
+                            showAnswerCard(text)
+                            scheduleNextAutoAnswer()
+                        }
+                    }
+                }
+            }
+        }, 120L)
+    }
+
+    private fun computeFrameSignature(bitmap: Bitmap): IntArray {
+        val grid = 16
+        val sig = IntArray(grid * grid)
+        val stepX = (bitmap.width / grid).coerceAtLeast(1)
+        val stepY = (bitmap.height / grid).coerceAtLeast(1)
+        var idx = 0
+        for (gy in 0 until grid) {
+            val y = (gy * stepY + stepY / 2).coerceAtMost(bitmap.height - 1)
+            for (gx in 0 until grid) {
+                val x = (gx * stepX + stepX / 2).coerceAtMost(bitmap.width - 1)
+                val px = bitmap.getPixel(x, y)
+                // Quantized luminance (0..31) to ignore minor anti-aliasing/cursor blink
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                sig[idx++] = ((r + g + b) / 3) shr 3
+            }
+        }
+        return sig
+    }
+
+    private fun isFrameSimilar(a: IntArray, b: IntArray): Boolean {
+        if (a.size != b.size) return false
+        var diffCount = 0
+        for (i in a.indices) {
+            if (abs(a[i] - b[i]) > 1) {
+                diffCount++
+            }
+        }
+        // Consider identical if >= 96% of sampled points match
+        return diffCount <= (a.size * 0.04).toInt()
+    }
+
+    private fun scheduleNextAutoAnswer() {
+        mainHandler.removeCallbacks(autoAnswerRunnable)
+        if (isAutoAnswering) {
+            mainHandler.postDelayed(autoAnswerRunnable, 2000L)
+        }
+    }
+
+    private fun stopAutoAnswers() {
+        isAutoAnswering = false
+        isAnswerInFlight = false
+        isAnswerCardHiddenByUser = false
+        lastFrameSignature = null
+        mainHandler.removeCallbacks(autoAnswerRunnable)
+        captureManager.stopLiveCaptureSession()
+        updateAnswersButtonAppearance()
+    }
+
+    private fun updateAnswersButtonAppearance() {
+        if (isAutoAnswering) {
+            answersMenuLabel?.text = "Stop AI"
+            answersMenuIcon?.setColorFilter(Color.parseColor("#FFFACC15"))
+            answerTitleText?.text = "Bakaal Answers • Live (2s)"
+            answerStopBtn?.visibility = View.VISIBLE
+        } else {
+            answersMenuLabel?.text = "Answers"
+            answersMenuIcon?.setColorFilter(Color.parseColor("#FFA855F7"))
+            answerTitleText?.text = "Bakaal Answers"
+            answerStopBtn?.visibility = View.GONE
+        }
+    }
+
+    private fun showAnswerCard(text: String) {
+        if (answerCardView == null) {
+            createAnswerCard()
+        }
+        answerBodyText?.text = text
+        answerCardView?.visibility = View.VISIBLE
+    }
+
+    private fun createAnswerCard() {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(14), dpToPx(10), dpToPx(14), dpToPx(12))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpToPx(16).toFloat()
+                setColor(Color.parseColor("#F00F172A"))
+                setStroke(dpToPx(1), Color.parseColor("#FFA855F7"))
+            }
+            elevation = dpToPx(8).toFloat()
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val title = TextView(this).apply {
+            this.text = if (isAutoAnswering) "Bakaal Answers • Live (2s)" else "Bakaal Answers"
+            setTextColor(Color.parseColor("#FFD8B4FE"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        answerTitleText = title
+
+        val stopBtn = TextView(this).apply {
+            this.text = "Stop"
+            setTextColor(Color.parseColor("#FFEF4444"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dpToPx(8), dpToPx(4), dpToPx(8), dpToPx(4))
+            visibility = if (isAutoAnswering) View.VISIBLE else View.GONE
+            setOnClickListener {
+                stopAutoAnswers()
+            }
+        }
+        answerStopBtn = stopBtn
+
+        val copyBtn = TextView(this).apply {
+            this.text = "Copy"
+            setTextColor(Color.parseColor("#FF38BDF8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dpToPx(10), dpToPx(4), dpToPx(10), dpToPx(4))
+            setOnClickListener {
+                val content = answerBodyText?.text?.toString().orEmpty()
+                if (content.isNotBlank()) {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Answer", content))
+                    Toast.makeText(this@OverlayService, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        val closeBtn = TextView(this).apply {
+            this.text = "✕"
+            setTextColor(Color.parseColor("#FF94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dpToPx(8), dpToPx(4), dpToPx(4), dpToPx(4))
+            setOnClickListener {
+                stopAutoAnswers()
+                removeAnswerCard()
+            }
+        }
+
+        header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(stopBtn)
+        header.addView(copyBtn)
+        header.addView(closeBtn)
+
+        val body = TextView(this).apply {
+            this.text = ""
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(0, dpToPx(8), 0, 0)
+            setTextIsSelectable(true)
+        }
+
+        val scroll = ScrollView(this).apply {
+            addView(body)
+        }
+
+        card.addView(header)
+        card.addView(scroll, LinearLayout.LayoutParams(dpToPx(280), LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val params = WindowManager.LayoutParams(
+            dpToPx(308),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = dpToPx(90)
+        }
+
+        // Allow dragging the Answer Card by its header
+        var initX = 0
+        var initY = 0
+        var touchX = 0f
+        var touchY = 0f
+        header.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initX = params.x
+                    initY = params.y
+                    touchX = event.rawX
+                    touchY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = initX + (event.rawX - touchX).toInt()
+                    params.y = initY + (event.rawY - touchY).toInt()
+                    answerCardView?.let { windowManager.updateViewLayout(it, params) }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        windowManager.addView(card, params)
+        answerCardView = card
+        answerBodyText = body
+        answerCardParams = params
+    }
+
+    private fun applyIconAppearance() {
+        val root = overlayRoot ?: return
+        val bubble = bubbleView ?: return
+        val icon = bubbleIcon ?: return
+        val params = layoutParams ?: return
+
+        val sizePx = dpToPx(OverlayStateBus.iconSizeDp)
+        val iconPad = (sizePx * 0.16f).toInt().coerceAtLeast(dpToPx(4))
+        root.alpha = OverlayStateBus.iconAlpha.coerceIn(0.1f, 1.0f)
+        bubble.layoutParams = (bubble.layoutParams as LinearLayout.LayoutParams).apply {
+            width = sizePx
+            height = sizePx
+        }
+        icon.setPadding(iconPad, iconPad, iconPad, iconPad)
+        windowManager.updateViewLayout(root, params)
+    }
+
+    private fun removeAnswerCard() {
+        answerCardView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
+        }
+        answerCardView = null
+        answerTitleText = null
+        answerStopBtn = null
+        answerBodyText = null
+        answerCardParams = null
     }
 
     private fun startRecording() {
@@ -474,6 +892,7 @@ class OverlayService : Service() {
     }
 
     private fun removeOverlay() {
+        removeAnswerCard()
         overlayRoot?.let {
             try {
                 windowManager.removeView(it)
