@@ -73,9 +73,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _iconSizeDp = 56;
   double _iconAlpha = 0.9;
   String _videoQuality = '1080p';
-  String _aiProvider = 'local';
-  String _localModelName = '';
-  bool _isPickingModel = false;
   String _geminiApiKey = '';
   String _answerMode = 'concise';
 
@@ -135,8 +132,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _isRecording = state.isRecording;
         _recordingSeconds = state.recordingSeconds;
         _captures = captures;
-        _aiProvider = ai['provider'] ?? 'local';
-        _localModelName = ai['localModelName'] ?? '';
         _geminiApiKey = ai['apiKey'] ?? '';
         _answerMode = ai['answerMode'] ?? 'concise';
       });
@@ -294,9 +289,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           iconSizeDp: _iconSizeDp,
           iconAlpha: _iconAlpha,
           themeMode: widget.themeMode,
-          aiProvider: _aiProvider,
-          localModelName: _localModelName,
-          isPickingModel: _isPickingModel,
           geminiApiKey: _geminiApiKey,
           answerMode: _answerMode,
           onAudioModeChanged: _handleAudioModeChanged,
@@ -315,37 +307,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           onThemeModeChanged: widget.onThemeModeChanged,
           onGetAiStudioKey: () =>
               _bridge.openUrl('https://aistudio.google.com/apikey'),
-          onDownloadLocalModel: () => _bridge.openUrl(
-            'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm',
-          ),
-          onPickLocalModel: () async {
-            if (_isPickingModel) return;
-            setState(() => _isPickingModel = true);
-            try {
-              final picked = await _bridge.pickLocalModel();
-              if (!mounted) return;
-              if (picked != null) {
-                setState(() {
-                  _aiProvider = 'local';
-                  _localModelName = picked['localModelName'] ?? '';
-                });
-                _showSnack('Model loaded: $_localModelName');
-              }
-            } catch (e) {
-              _showSnack('Failed to import model: $e');
-            } finally {
-              if (mounted) setState(() => _isPickingModel = false);
-            }
-          },
-          onAiSettingsChanged: (provider, apiKey, answerMode) async {
+          onAiSettingsChanged: (apiKey, answerMode) async {
             setState(() {
-              _aiProvider = provider;
               _geminiApiKey = apiKey;
               _answerMode = answerMode;
             });
             try {
               await _bridge.updateAiSettings(
-                provider: provider,
                 apiKey: apiKey,
                 answerMode: answerMode,
               );

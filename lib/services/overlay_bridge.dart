@@ -154,35 +154,19 @@ class OverlayBridge {
       'getAiSettings',
     );
     return {
-      'provider': (map?['provider'] as String?) ?? 'local',
-      'localModelPath': (map?['localModelPath'] as String?) ?? '',
-      'localModelName': (map?['localModelName'] as String?) ?? '',
       'apiKey': (map?['apiKey'] as String?) ?? '',
       'answerMode': (map?['answerMode'] as String?) ?? 'concise',
     };
   }
 
   Future<void> updateAiSettings({
-    required String provider,
     required String apiKey,
     required String answerMode,
   }) async {
     await _control.invokeMethod<bool>('updateAiSettings', {
-      'provider': provider,
       'apiKey': apiKey,
       'answerMode': answerMode,
     });
-  }
-
-  Future<Map<String, String>?> pickLocalModel() async {
-    final map = await _control.invokeMethod<Map<dynamic, dynamic>>(
-      'pickLocalModel',
-    );
-    if (map == null) return null;
-    return {
-      'localModelPath': (map['localModelPath'] as String?) ?? '',
-      'localModelName': (map['localModelName'] as String?) ?? '',
-    };
   }
 
   Future<bool> startOverlay({

@@ -38,15 +38,6 @@ object OverlayStateBus {
     var videoQuality: String = "1080p"
 
     @Volatile
-    var aiProvider: String = "local" // "local" | "gemini"
-
-    @Volatile
-    var localModelPath: String = ""
-
-    @Volatile
-    var localModelName: String = ""
-
-    @Volatile
     var geminiApiKey: String = ""
 
     @Volatile

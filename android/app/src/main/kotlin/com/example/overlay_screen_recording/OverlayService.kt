@@ -100,15 +100,6 @@ class OverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val prefs = getSharedPreferences("bakaal_capture_prefs", Context.MODE_PRIVATE)
-        if (OverlayStateBus.aiProvider.isBlank()) {
-            OverlayStateBus.aiProvider = prefs.getString("ai_provider", "local") ?: "local"
-        } else {
-            OverlayStateBus.aiProvider = prefs.getString("ai_provider", "local") ?: "local"
-        }
-        if (OverlayStateBus.localModelPath.isBlank()) {
-            OverlayStateBus.localModelPath = prefs.getString("local_model_path", "") ?: ""
-            OverlayStateBus.localModelName = prefs.getString("local_model_name", "") ?: ""
-        }
         if (OverlayStateBus.geminiApiKey.isBlank()) {
             OverlayStateBus.geminiApiKey = prefs.getString("gemini_api_key", "") ?: ""
         }
@@ -185,7 +176,6 @@ class OverlayService : Service() {
         mainHandler.removeCallbacks(timerRunnable)
         removeOverlay()
         captureManager.releaseProjection()
-        AnswerEngine.releaseLocalEngine()
         OverlayStateBus.updateOverlayRunning(false)
         super.onDestroy()
     }
@@ -545,25 +535,13 @@ class OverlayService : Service() {
                 }
                 lastFrameSignature = sig
 
-                val loadingMsg = if (OverlayStateBus.aiProvider == "local") {
-                    "Analyzing screen offline (Gemma)..."
-                } else {
-                    "Analyzing screen..."
-                }
+                val loadingMsg = "Analyzing screen..."
                 showAnswerCard(loadingMsg)
 
                 AnswerEngine.analyzeScreen(
-                    context = this,
                     bitmap = bitmap,
-                    provider = OverlayStateBus.aiProvider,
-                    localModelPath = OverlayStateBus.localModelPath,
                     apiKey = OverlayStateBus.geminiApiKey,
-                    answerMode = OverlayStateBus.answerMode,
-                    onProgress = { partial ->
-                        if (isAutoAnswering && !isAnswerCardHiddenByUser) {
-                            showAnswerCard(partial)
-                        }
-                    }
+                    answerMode = OverlayStateBus.answerMode
                 ) { _, text ->
                     isAnswerInFlight = false
                     if (isAutoAnswering) {
@@ -621,11 +599,7 @@ class OverlayService : Service() {
 
     private fun triggerManualAnalyze() {
         if (isAnswerInFlight) return
-        if (OverlayStateBus.aiProvider == "local" && OverlayStateBus.localModelPath.isBlank()) {
-            showAnswerCard("Offline model not selected. Open Settings > AI Answers to pick your Gemma .litertlm file.")
-            return
-        }
-        if (OverlayStateBus.aiProvider == "gemini" && OverlayStateBus.geminiApiKey.isBlank()) {
+        if (OverlayStateBus.geminiApiKey.isBlank()) {
             showAnswerCard("Gemini API key is not set. Add it in Settings > AI Answers.")
             return
         }
@@ -649,30 +623,16 @@ class OverlayService : Service() {
                 if (bitmap == null) {
                     isAnswerInFlight = false
                     showAnswerCard("Screen capture failed: ${error ?: "Unknown error"}")
-                    if (isAutoAnswering) scheduleNextAutoAnswer()
                     return@grabLiveFrame
                 }
 
                 lastFrameSignature = computeFrameSignature(bitmap)
-                val loadingMsg = if (OverlayStateBus.aiProvider == "local") {
-                    "Analyzing screen offline (Gemma)..."
-                } else {
-                    "Analyzing screen..."
-                }
-                showAnswerCard(loadingMsg)
+                showAnswerCard("Analyzing screen...")
 
                 AnswerEngine.analyzeScreen(
-                    context = this,
                     bitmap = bitmap,
-                    provider = OverlayStateBus.aiProvider,
-                    localModelPath = OverlayStateBus.localModelPath,
                     apiKey = OverlayStateBus.geminiApiKey,
-                    answerMode = OverlayStateBus.answerMode,
-                    onProgress = { partial ->
-                        if (!isAnswerCardHiddenByUser) {
-                            showAnswerCard(partial)
-                        }
-                    }
+                    answerMode = OverlayStateBus.answerMode
                 ) { _, text ->
                     isAnswerInFlight = false
                     if (isAnswerCardHiddenByUser) {
