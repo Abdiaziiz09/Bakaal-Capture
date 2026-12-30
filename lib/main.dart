@@ -57,6 +57,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _tabIndex = 0;
   bool _isOverlayRunning = false;
   bool _isLoading = false;
+  bool _isTestingKey = false;
 
   PermissionStatus _permissions = const PermissionStatus(
     overlay: false,
@@ -66,8 +67,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   int _iconSizeDp = 56;
   double _iconAlpha = 0.9;
+  double _answerFontSize = 14.0;
+  double _answerCardAlpha = 0.94;
   String _geminiApiKey = '';
   String _answerMode = 'concise';
+  String _answerLanguage = 'English';
 
   @override
   void initState() {
@@ -114,8 +118,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       setState(() {
         _permissions = perms;
         _isOverlayRunning = state.isOverlayRunning;
-        _geminiApiKey = ai['apiKey'] ?? '';
-        _answerMode = ai['answerMode'] ?? 'concise';
+        _geminiApiKey = (ai['apiKey'] as String?) ?? '';
+        _answerMode = (ai['answerMode'] as String?) ?? 'concise';
+        _answerLanguage = (ai['answerLanguage'] as String?) ?? 'English';
+        _answerFontSize = (ai['answerFontSize'] as num?)?.toDouble() ?? 14.0;
+        _answerCardAlpha = (ai['answerCardAlpha'] as num?)?.toDouble() ?? 0.94;
       });
     } catch (_) {}
   }
@@ -125,6 +132,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       await _bridge.updateSettings(
         iconSizeDp: _iconSizeDp,
         iconAlpha: _iconAlpha,
+        answerFontSize: _answerFontSize,
+        answerCardAlpha: _answerCardAlpha,
       );
     } catch (_) {}
   }
@@ -166,11 +175,24 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _handleTestApiKey(String key) async {
+    if (_isTestingKey) return;
+    setState(() => _isTestingKey = true);
+    try {
+      final res = await _bridge.testApiKey(key);
+      _showSnack(res['message']?.toString() ?? 'Check complete');
+    } catch (e) {
+      _showSnack('Test failed: $e');
+    } finally {
+      if (mounted) setState(() => _isTestingKey = false);
+    }
+  }
+
   void _showSnack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -210,9 +232,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           : SettingsScreen(
               iconSizeDp: _iconSizeDp,
               iconAlpha: _iconAlpha,
+              answerFontSize: _answerFontSize,
+              answerCardAlpha: _answerCardAlpha,
               themeMode: widget.themeMode,
               geminiApiKey: _geminiApiKey,
               answerMode: _answerMode,
+              answerLanguage: _answerLanguage,
+              isTestingKey: _isTestingKey,
               onIconSizeChanged: (val) {
                 setState(() => _iconSizeDp = val);
                 _syncSettings();
@@ -221,18 +247,29 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 setState(() => _iconAlpha = val);
                 _syncSettings();
               },
+              onAnswerFontSizeChanged: (val) {
+                setState(() => _answerFontSize = val);
+                _syncSettings();
+              },
+              onAnswerCardAlphaChanged: (val) {
+                setState(() => _answerCardAlpha = val);
+                _syncSettings();
+              },
               onThemeModeChanged: widget.onThemeModeChanged,
               onGetAiStudioKey: () =>
                   _bridge.openUrl('https://aistudio.google.com/apikey'),
-              onAiSettingsChanged: (apiKey, answerMode) async {
+              onTestApiKey: _handleTestApiKey,
+              onAiSettingsChanged: (apiKey, answerMode, answerLanguage) async {
                 setState(() {
                   _geminiApiKey = apiKey;
                   _answerMode = answerMode;
+                  _answerLanguage = answerLanguage;
                 });
                 try {
                   await _bridge.updateAiSettings(
                     apiKey: apiKey,
                     answerMode: answerMode,
+                    answerLanguage: answerLanguage,
                   );
                 } catch (_) {}
               },
@@ -244,8 +281,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         },
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.layers_outlined),
-            selectedIcon: Icon(Icons.layers),
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home),
             label: 'Home',
           ),
           NavigationDestination(

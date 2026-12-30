@@ -27,6 +27,9 @@ class MainActivity : FlutterActivity() {
         private const val PREFS_NAME = "bakaal_capture_prefs"
         private const val KEY_API_KEY = "gemini_api_key"
         private const val KEY_ANSWER_MODE = "answer_mode"
+        private const val KEY_ANSWER_LANGUAGE = "answer_language"
+        private const val KEY_ANSWER_FONT_SIZE = "answer_font_size"
+        private const val KEY_ANSWER_CARD_ALPHA = "answer_card_alpha"
     }
 
     private var pendingStartResult: MethodChannel.Result? = null
@@ -37,6 +40,9 @@ class MainActivity : FlutterActivity() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         OverlayStateBus.geminiApiKey = prefs.getString(KEY_API_KEY, "") ?: ""
         OverlayStateBus.answerMode = prefs.getString(KEY_ANSWER_MODE, "concise") ?: "concise"
+        OverlayStateBus.answerLanguage = prefs.getString(KEY_ANSWER_LANGUAGE, "English") ?: "English"
+        OverlayStateBus.answerFontSizeSp = prefs.getFloat(KEY_ANSWER_FONT_SIZE, 14f)
+        OverlayStateBus.answerCardAlpha = prefs.getFloat(KEY_ANSWER_CARD_ALPHA, 0.94f)
 
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENTS_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
@@ -156,6 +162,16 @@ class MainActivity : FlutterActivity() {
                     "updateSettings" -> {
                         call.argument<Int>("iconSizeDp")?.let { OverlayStateBus.iconSizeDp = it }
                         call.argument<Double>("iconAlpha")?.let { OverlayStateBus.iconAlpha = it.toFloat() }
+                        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                        call.argument<Double>("answerFontSize")?.let {
+                            OverlayStateBus.answerFontSizeSp = it.toFloat()
+                            prefs.putFloat(KEY_ANSWER_FONT_SIZE, it.toFloat())
+                        }
+                        call.argument<Double>("answerCardAlpha")?.let {
+                            OverlayStateBus.answerCardAlpha = it.toFloat()
+                            prefs.putFloat(KEY_ANSWER_CARD_ALPHA, it.toFloat())
+                        }
+                        prefs.apply()
                         if (OverlayStateBus.isOverlayRunning) {
                             val updateIntent = Intent(this, OverlayService::class.java).apply {
                                 action = OverlayService.ACTION_UPDATE_APPEARANCE
@@ -170,7 +186,10 @@ class MainActivity : FlutterActivity() {
                         result.success(
                             mapOf(
                                 "apiKey" to (prefs.getString(KEY_API_KEY, "") ?: ""),
-                                "answerMode" to (prefs.getString(KEY_ANSWER_MODE, "concise") ?: "concise")
+                                "answerMode" to (prefs.getString(KEY_ANSWER_MODE, "concise") ?: "concise"),
+                                "answerLanguage" to (prefs.getString(KEY_ANSWER_LANGUAGE, "English") ?: "English"),
+                                "answerFontSize" to prefs.getFloat(KEY_ANSWER_FONT_SIZE, 14f).toDouble(),
+                                "answerCardAlpha" to prefs.getFloat(KEY_ANSWER_CARD_ALPHA, 0.94f).toDouble()
                             )
                         )
                     }
@@ -178,13 +197,23 @@ class MainActivity : FlutterActivity() {
                     "updateAiSettings" -> {
                         val apiKey = call.argument<String>("apiKey") ?: ""
                         val answerMode = call.argument<String>("answerMode") ?: "concise"
+                        val answerLanguage = call.argument<String>("answerLanguage") ?: "English"
                         OverlayStateBus.geminiApiKey = apiKey
                         OverlayStateBus.answerMode = answerMode
+                        OverlayStateBus.answerLanguage = answerLanguage
                         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
                             .putString(KEY_API_KEY, apiKey)
                             .putString(KEY_ANSWER_MODE, answerMode)
+                            .putString(KEY_ANSWER_LANGUAGE, answerLanguage)
                             .apply()
                         result.success(true)
+                    }
+
+                    "testApiKey" -> {
+                        val apiKey = call.argument<String>("apiKey") ?: ""
+                        AnswerEngine.testApiKey(apiKey) { ok, msg ->
+                            result.success(mapOf("ok" to ok, "message" to msg))
+                        }
                     }
 
                     else -> result.notImplemented()

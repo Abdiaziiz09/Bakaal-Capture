@@ -28,6 +28,15 @@ object OverlayStateBus {
     @Volatile
     var answerMode: String = "concise"
 
+    @Volatile
+    var answerLanguage: String = "English"
+
+    @Volatile
+    var answerFontSizeSp: Float = 14f
+
+    @Volatile
+    var answerCardAlpha: Float = 0.94f
+
     fun attachEventSink(sink: EventChannel.EventSink?) {
         eventSink = sink
         emitState()

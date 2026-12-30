@@ -1,30 +1,45 @@
 import 'package:material_ui/material_ui.dart';
 import '../core/theme/app_spacing.dart';
 
-/// Material 3 Settings screen for Appearance, AI Answers, and Floating Icon options.
+/// Material 3 Settings screen for Appearance, AI Answers, Floating Icon, and Answer Card options.
 class SettingsScreen extends StatefulWidget {
   final int iconSizeDp;
   final double iconAlpha;
+  final double answerFontSize;
+  final double answerCardAlpha;
   final ThemeMode themeMode;
   final String geminiApiKey;
   final String answerMode;
+  final String answerLanguage;
+  final bool isTestingKey;
   final ValueChanged<int> onIconSizeChanged;
   final ValueChanged<double> onIconAlphaChanged;
+  final ValueChanged<double> onAnswerFontSizeChanged;
+  final ValueChanged<double> onAnswerCardAlphaChanged;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final VoidCallback onGetAiStudioKey;
-  final void Function(String apiKey, String answerMode) onAiSettingsChanged;
+  final ValueChanged<String> onTestApiKey;
+  final void Function(String apiKey, String answerMode, String answerLanguage)
+  onAiSettingsChanged;
 
   const SettingsScreen({
     super.key,
     required this.iconSizeDp,
     required this.iconAlpha,
+    required this.answerFontSize,
+    required this.answerCardAlpha,
     required this.themeMode,
     required this.geminiApiKey,
     required this.answerMode,
+    required this.answerLanguage,
+    required this.isTestingKey,
     required this.onIconSizeChanged,
     required this.onIconAlphaChanged,
+    required this.onAnswerFontSizeChanged,
+    required this.onAnswerCardAlphaChanged,
     required this.onThemeModeChanged,
     required this.onGetAiStudioKey,
+    required this.onTestApiKey,
     required this.onAiSettingsChanged,
   });
 
@@ -154,16 +169,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: (val) => widget.onAiSettingsChanged(
                     val.trim(),
                     widget.answerMode,
+                    widget.answerLanguage,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.sm),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: widget.onGetAiStudioKey,
-                    icon: const Icon(Icons.open_in_new, size: 18),
-                    label: const Text('Get Key from Google AI Studio'),
-                  ),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: widget.onGetAiStudioKey,
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      label: const Text('Get Key'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: widget.isTestingKey
+                          ? null
+                          : () => widget.onTestApiKey(
+                              _apiKeyController.text.trim(),
+                            ),
+                      icon: widget.isTestingKey
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.verified_outlined, size: 18),
+                      label: Text(
+                        widget.isTestingKey ? 'Testing...' : 'Test Key',
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Row(
@@ -183,9 +219,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onSelectionChanged: (s) => widget.onAiSettingsChanged(
                         _apiKeyController.text.trim(),
                         s.first,
+                        widget.answerLanguage,
                       ),
                     ),
                   ],
+                ),
+                const Divider(),
+                Text(
+                  'Answer Language',
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: 'English', label: Text('English')),
+                      ButtonSegment(value: 'Somali', label: Text('Somali')),
+                      ButtonSegment(value: 'Arabic', label: Text('Arabic')),
+                    ],
+                    selected: {widget.answerLanguage},
+                    onSelectionChanged: (s) => widget.onAiSettingsChanged(
+                      _apiKeyController.text.trim(),
+                      widget.answerMode,
+                      s.first,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -199,7 +261,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Floating Icon',
+                  'Floating Icon & Answer Card',
                   style: textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
@@ -226,6 +288,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   divisions: 9,
                   value: widget.iconAlpha.clamp(0.1, 1.0),
                   onChanged: widget.onIconAlphaChanged,
+                ),
+                const Divider(),
+                Text(
+                  'Answer Text Size: ${widget.answerFontSize.round()} sp',
+                  style: textTheme.bodyMedium,
+                ),
+                Slider(
+                  min: 12,
+                  max: 20,
+                  divisions: 8,
+                  value: widget.answerFontSize.clamp(12, 20),
+                  onChanged: widget.onAnswerFontSizeChanged,
+                ),
+                Text(
+                  'Answer Card Opacity: ${(widget.answerCardAlpha * 100).round()}%',
+                  style: textTheme.bodyMedium,
+                ),
+                Slider(
+                  min: 0.5,
+                  max: 1.0,
+                  divisions: 5,
+                  value: widget.answerCardAlpha.clamp(0.5, 1.0),
+                  onChanged: widget.onAnswerCardAlphaChanged,
                 ),
               ],
             ),

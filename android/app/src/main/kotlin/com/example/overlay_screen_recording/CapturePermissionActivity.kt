@@ -32,8 +32,13 @@ class CapturePermissionActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_PROJECTION) {
             if (resultCode == RESULT_OK && data != null) {
+                val actionName = if (pendingAction == "start_only") {
+                    OverlayService.ACTION_START
+                } else {
+                    OverlayService.ACTION_PROJECTION_REFRESHED
+                }
                 val serviceIntent = Intent(this, OverlayService::class.java).apply {
-                    action = OverlayService.ACTION_PROJECTION_REFRESHED
+                    action = actionName
                     putExtra(OverlayService.EXTRA_RESULT_CODE, resultCode)
                     putExtra(OverlayService.EXTRA_RESULT_DATA, data)
                     putExtra(EXTRA_PENDING_ACTION, pendingAction)

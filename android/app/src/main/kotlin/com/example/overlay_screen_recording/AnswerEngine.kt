@@ -25,6 +25,7 @@ object AnswerEngine {
         bitmap: Bitmap,
         apiKey: String,
         answerMode: String,
+        answerLanguage: String,
         onResult: (Boolean, String) -> Unit
     ) {
         if (apiKey.isBlank()) {
@@ -42,7 +43,7 @@ object AnswerEngine {
                 bitmap.recycle()
                 val base64Image = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
 
-                val prompt = buildPrompt(answerMode)
+                val prompt = buildPrompt(answerMode, answerLanguage)
                 val responseText = callGeminiApi(apiKey.trim(), base64Image, prompt)
                 mainHandler.post { onResult(true, responseText) }
             } catch (t: Throwable) {
@@ -55,6 +56,51 @@ object AnswerEngine {
                 }
             }
         }, "AnswerEngineThread").start()
+    }
+
+    fun testApiKey(
+        apiKey: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (apiKey.isBlank()) {
+            onResult(false, "Please enter your Google AI Studio API key first.")
+            return
+        }
+        Thread({
+            try {
+                val url = URL("$GEMINI_ENDPOINT?key=${apiKey.trim()}")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 15_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                }
+                val parts = JSONArray().put(JSONObject().put("text", "Reply with OK"))
+                val contents = JSONArray().put(JSONObject().put("parts", parts))
+                val payload = JSONObject().put("contents", contents)
+                conn.outputStream.use { os ->
+                    os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                conn.disconnect()
+
+                if (code in 200..299) {
+                    mainHandler.post { onResult(true, "API key is valid and working!") }
+                } else {
+                    val errMsg = try {
+                        JSONObject(body).optJSONObject("error")?.optString("message")
+                    } catch (_: Exception) {
+                        null
+                    }
+                    mainHandler.post { onResult(false, errMsg ?: "API error ($code)") }
+                }
+            } catch (t: Throwable) {
+                mainHandler.post { onResult(false, t.message ?: "Connection failed") }
+            }
+        }, "TestApiKeyThread").start()
     }
 
     private fun compressBitmapForUpload(
@@ -85,11 +131,16 @@ object AnswerEngine {
         return out.toByteArray()
     }
 
-    private fun buildPrompt(answerMode: String): String {
+    private fun buildPrompt(answerMode: String, answerLanguage: String): String {
         val detailInstruction = if (answerMode == "detailed") {
             "Include a brief 1-2 sentence explanation after the answer."
         } else {
             "Be concise. Give only the direct answer without extra fluff."
+        }
+        val languageInstruction = when (answerLanguage) {
+            "Somali" -> "Respond in Somali (Af-Soomaali)."
+            "Arabic" -> "Respond in Arabic (العربية)."
+            else -> "Respond in English."
         }
 
         return """
@@ -100,6 +151,7 @@ object AnswerEngine {
             - If it is a written or open-ended question, provide a clear, accurate written answer.
             - If there is no clear question on the screen, reply: "No clear question detected on screen."
             $detailInstruction
+            $languageInstruction
         """.trimIndent()
     }
 

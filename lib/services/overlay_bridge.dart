@@ -85,31 +85,51 @@ class OverlayBridge {
   Future<void> updateSettings({
     required int iconSizeDp,
     required double iconAlpha,
+    required double answerFontSize,
+    required double answerCardAlpha,
   }) async {
     await _control.invokeMethod<bool>('updateSettings', {
       'iconSizeDp': iconSizeDp,
       'iconAlpha': iconAlpha,
+      'answerFontSize': answerFontSize,
+      'answerCardAlpha': answerCardAlpha,
     });
   }
 
-  Future<Map<String, String>> getAiSettings() async {
+  Future<Map<String, dynamic>> getAiSettings() async {
     final map = await _control.invokeMethod<Map<dynamic, dynamic>>(
       'getAiSettings',
     );
     return {
       'apiKey': (map?['apiKey'] as String?) ?? '',
       'answerMode': (map?['answerMode'] as String?) ?? 'concise',
+      'answerLanguage': (map?['answerLanguage'] as String?) ?? 'English',
+      'answerFontSize': (map?['answerFontSize'] as num?)?.toDouble() ?? 14.0,
+      'answerCardAlpha': (map?['answerCardAlpha'] as num?)?.toDouble() ?? 0.94,
     };
   }
 
   Future<void> updateAiSettings({
     required String apiKey,
     required String answerMode,
+    required String answerLanguage,
   }) async {
     await _control.invokeMethod<bool>('updateAiSettings', {
       'apiKey': apiKey,
       'answerMode': answerMode,
+      'answerLanguage': answerLanguage,
     });
+  }
+
+  Future<Map<String, dynamic>> testApiKey(String apiKey) async {
+    final map = await _control.invokeMethod<Map<dynamic, dynamic>>(
+      'testApiKey',
+      {'apiKey': apiKey},
+    );
+    return {
+      'ok': map?['ok'] == true,
+      'message': (map?['message'] as String?) ?? 'Unknown response',
+    };
   }
 
   Future<bool> startOverlay({
