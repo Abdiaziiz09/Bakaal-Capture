@@ -2,38 +2,26 @@ import 'package:material_ui/material_ui.dart';
 import '../core/theme/app_spacing.dart';
 import '../services/overlay_bridge.dart';
 
-/// Material 3 Home screen for controlling the floating overlay and permissions.
+/// Material 3 Home screen for controlling the floating AI Answers overlay and permissions.
 class HomeScreen extends StatelessWidget {
   final bool isOverlayRunning;
-  final bool isRecording;
-  final int recordingSeconds;
   final bool isLoading;
   final PermissionStatus permissions;
   final VoidCallback onStartOrStop;
   final VoidCallback onRequestOverlayPermission;
   final VoidCallback onRequestNotificationPermission;
-  final VoidCallback onRequestAudioPermission;
   final VoidCallback onRequestBatteryExemption;
 
   const HomeScreen({
     super.key,
     required this.isOverlayRunning,
-    required this.isRecording,
-    required this.recordingSeconds,
     required this.isLoading,
     required this.permissions,
     required this.onStartOrStop,
     required this.onRequestOverlayPermission,
     required this.onRequestNotificationPermission,
-    required this.onRequestAudioPermission,
     required this.onRequestBatteryExemption,
   });
-
-  String _formatDuration(int seconds) {
-    final m = (seconds ~/ 60).toString().padLeft(2, '0');
-    final s = (seconds % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -51,34 +39,26 @@ class HomeScreen extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
-    final statusTitle = isRecording
-        ? 'Recording in progress (${_formatDuration(recordingSeconds)})'
-        : (isOverlayRunning
-              ? 'Floating icon is active on screen'
-              : 'Ready to start');
+    final statusTitle = isOverlayRunning
+        ? 'Floating icon is active on screen'
+        : 'Ready to start';
 
-    final containerColor = isRecording
-        ? colorScheme.errorContainer
-        : (isOverlayRunning
-              ? colorScheme.primaryContainer
-              : colorScheme.surfaceContainerHigh);
+    final containerColor = isOverlayRunning
+        ? colorScheme.primaryContainer
+        : colorScheme.surfaceContainerHigh;
 
-    final onContainerColor = isRecording
-        ? colorScheme.onErrorContainer
-        : (isOverlayRunning
-              ? colorScheme.onPrimaryContainer
-              : colorScheme.onSurface);
+    final onContainerColor = isOverlayRunning
+        ? colorScheme.onPrimaryContainer
+        : colorScheme.onSurface;
 
     return Card(
       color: containerColor,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppSpacing.radiusXl),
         side: BorderSide(
-          color: isRecording
-              ? colorScheme.error
-              : (isOverlayRunning
-                    ? colorScheme.primary
-                    : colorScheme.outlineVariant),
+          color: isOverlayRunning
+              ? colorScheme.primary
+              : colorScheme.outlineVariant,
         ),
       ),
       child: Padding(
@@ -97,7 +77,7 @@ class HomeScreen extends StatelessWidget {
             ),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'Tap Start to float the icon over your screen, then tap it to choose Screenshot or Screen Record.',
+              'Tap Start to float the icon over your screen, then tap Answers to analyze questions on screen.',
               textAlign: TextAlign.center,
               style: textTheme.bodyMedium?.copyWith(
                 color: onContainerColor.withValues(alpha: 0.8),
@@ -170,14 +150,6 @@ class HomeScreen extends StatelessWidget {
               subtitle: 'Keeps the floating overlay service running',
               granted: permissions.notification,
               onTap: onRequestNotificationPermission,
-            ),
-            const Divider(),
-            _permissionTile(
-              context: context,
-              title: 'Microphone',
-              subtitle: 'Required for Mic and Media+Mic recording',
-              granted: permissions.audio,
-              onTap: onRequestAudioPermission,
             ),
             const Divider(),
             _permissionTile(

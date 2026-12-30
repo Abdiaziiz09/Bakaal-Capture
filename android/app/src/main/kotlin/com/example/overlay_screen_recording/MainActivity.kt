@@ -2,15 +2,12 @@ package com.example.overlay_screen_recording
 
 import android.Manifest
 import android.app.Activity
-import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.os.PowerManager
-import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -27,7 +24,6 @@ class MainActivity : FlutterActivity() {
 
         private const val REQ_MEDIA_PROJECTION = 2001
         private const val REQ_NOTIFICATION_PERM = 2002
-        private const val REQ_AUDIO_PERM = 2003
         private const val PREFS_NAME = "bakaal_capture_prefs"
         private const val KEY_API_KEY = "gemini_api_key"
         private const val KEY_ANSWER_MODE = "answer_mode"
@@ -90,19 +86,6 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
-                    "requestAudioPermission" -> {
-                        if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
-                            result.success(true)
-                        } else {
-                            pendingPermissionResult = result
-                            ActivityCompat.requestPermissions(
-                                this,
-                                arrayOf(Manifest.permission.RECORD_AUDIO),
-                                REQ_AUDIO_PERM
-                            )
-                        }
-                    }
-
                     "requestBatteryExemption" -> {
                         val pm = getSystemService(POWER_SERVICE) as PowerManager
                         if (pm.isIgnoringBatteryOptimizations(packageName)) {
@@ -116,19 +99,6 @@ class MainActivity : FlutterActivity() {
                                 startActivity(intent)
                             } catch (_: Exception) {
                             }
-                            result.success(false)
-                        }
-                    }
-
-                    "openAppSettings" -> {
-                        val intent = Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:$packageName")
-                        )
-                        try {
-                            startActivity(intent)
-                            result.success(true)
-                        } catch (_: Exception) {
                             result.success(false)
                         }
                     }
@@ -147,11 +117,45 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "startOverlay" -> {
+                        if (!Settings.canDrawOverlays(this)) {
+                            result.error("NO_OVERLAY_PERMISSION", "Display over other apps permission not granted", null)
+                            return@setMethodCallHandler
+                        }
+
+                        OverlayStateBus.iconSizeDp = call.argument<Int>("iconSizeDp") ?: 56
+                        OverlayStateBus.iconAlpha = (call.argument<Double>("iconAlpha") ?: 0.9).toFloat()
+
+                        if (OverlayStateBus.isOverlayRunning) {
+                            result.success(true)
+                            return@setMethodCallHandler
+                        }
+
+                        pendingStartResult = result
+                        val projectionManager =
+                            getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(
+                            projectionManager.createScreenCaptureIntent(),
+                            REQ_MEDIA_PROJECTION
+                        )
+                    }
+
+                    "stopOverlay" -> {
+                        val stopIntent = Intent(this, OverlayService::class.java).apply {
+                            action = OverlayService.ACTION_STOP
+                        }
+                        startService(stopIntent)
+                        result.success(true)
+                    }
+
+                    "getState" -> {
+                        result.success(OverlayStateBus.currentStateMap())
+                    }
+
                     "updateSettings" -> {
-                        call.argument<String>("audioMode")?.let { OverlayStateBus.audioMode = it }
                         call.argument<Int>("iconSizeDp")?.let { OverlayStateBus.iconSizeDp = it }
                         call.argument<Double>("iconAlpha")?.let { OverlayStateBus.iconAlpha = it.toFloat() }
-                        call.argument<String>("videoQuality")?.let { OverlayStateBus.videoQuality = it }
                         if (OverlayStateBus.isOverlayRunning) {
                             val updateIntent = Intent(this, OverlayService::class.java).apply {
                                 action = OverlayService.ACTION_UPDATE_APPEARANCE
@@ -181,81 +185,6 @@ class MainActivity : FlutterActivity() {
                             .putString(KEY_ANSWER_MODE, answerMode)
                             .apply()
                         result.success(true)
-                    }
-
-                    "startOverlay" -> {
-                        if (!Settings.canDrawOverlays(this)) {
-                            result.error("NO_OVERLAY_PERMISSION", "Display over other apps permission not granted", null)
-                            return@setMethodCallHandler
-                        }
-
-                        OverlayStateBus.audioMode = call.argument<String>("audioMode") ?: "media"
-                        OverlayStateBus.iconSizeDp = call.argument<Int>("iconSizeDp") ?: 56
-                        OverlayStateBus.iconAlpha = (call.argument<Double>("iconAlpha") ?: 0.9).toFloat()
-                        OverlayStateBus.videoQuality = call.argument<String>("videoQuality") ?: "1080p"
-
-                        if (OverlayStateBus.isOverlayRunning) {
-                            result.success(true)
-                            return@setMethodCallHandler
-                        }
-
-                        pendingStartResult = result
-                        val projectionManager =
-                            getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                        @Suppress("DEPRECATION")
-                        startActivityForResult(
-                            projectionManager.createScreenCaptureIntent(),
-                            REQ_MEDIA_PROJECTION
-                        )
-                    }
-
-                    "stopOverlay" -> {
-                        val stopIntent = Intent(this, OverlayService::class.java).apply {
-                            action = OverlayService.ACTION_STOP
-                        }
-                        startService(stopIntent)
-                        result.success(true)
-                    }
-
-                    "getState" -> {
-                        result.success(OverlayStateBus.currentStateMap())
-                    }
-
-                    "listCaptures" -> {
-                        result.success(querySavedCaptures())
-                    }
-
-                    "deleteCapture" -> {
-                        val uriStr = call.argument<String>("uri")
-                        if (uriStr.isNullOrBlank()) {
-                            result.success(false)
-                        } else {
-                            val deleted = try {
-                                contentResolver.delete(Uri.parse(uriStr), null, null) > 0
-                            } catch (_: Exception) {
-                                false
-                            }
-                            result.success(deleted)
-                        }
-                    }
-
-                    "openCapture" -> {
-                        val uriStr = call.argument<String>("uri")
-                        val mimeType = call.argument<String>("mimeType") ?: "*/*"
-                        if (!uriStr.isNullOrBlank()) {
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.parse(uriStr), mimeType)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            try {
-                                startActivity(intent)
-                                result.success(true)
-                            } catch (_: Exception) {
-                                result.success(false)
-                            }
-                        } else {
-                            result.success(false)
-                        }
                     }
 
                     else -> result.notImplemented()
@@ -289,7 +218,7 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_NOTIFICATION_PERM || requestCode == REQ_AUDIO_PERM) {
+        if (requestCode == REQ_NOTIFICATION_PERM) {
             val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
             pendingPermissionResult?.success(granted)
             pendingPermissionResult = null
@@ -306,86 +235,11 @@ class MainActivity : FlutterActivity() {
         return mapOf(
             "overlay" to Settings.canDrawOverlays(this),
             "notification" to notificationGranted,
-            "audio" to hasPermission(Manifest.permission.RECORD_AUDIO),
             "batteryExempt" to pm.isIgnoringBatteryOptimizations(packageName)
         )
     }
 
     private fun hasPermission(permission: String): Boolean {
         return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun querySavedCaptures(): List<Map<String, Any>> {
-        val items = mutableListOf<Map<String, Any>>()
-
-        // Query Screenshots
-        val imgProjection = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.DATE_ADDED,
-            MediaStore.Images.Media.SIZE
-        )
-        contentResolver.query(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            imgProjection,
-            "${MediaStore.Images.Media.DISPLAY_NAME} LIKE ?",
-            arrayOf("Screenshot_%"),
-            "${MediaStore.Images.Media.DATE_ADDED} DESC"
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-            val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
-            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idCol)
-                val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-                items.add(
-                    mapOf(
-                        "uri" to uri.toString(),
-                        "name" to cursor.getString(nameCol),
-                        "dateAdded" to cursor.getLong(dateCol),
-                        "size" to cursor.getLong(sizeCol),
-                        "type" to "image",
-                        "mimeType" to "image/png"
-                    )
-                )
-            }
-        }
-
-        // Query Screen Recordings
-        val vidProjection = arrayOf(
-            MediaStore.Video.Media._ID,
-            MediaStore.Video.Media.DISPLAY_NAME,
-            MediaStore.Video.Media.DATE_ADDED,
-            MediaStore.Video.Media.SIZE
-        )
-        contentResolver.query(
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            vidProjection,
-            "${MediaStore.Video.Media.DISPLAY_NAME} LIKE ?",
-            arrayOf("ScreenRec_%"),
-            "${MediaStore.Video.Media.DATE_ADDED} DESC"
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-            val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
-            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idCol)
-                val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
-                items.add(
-                    mapOf(
-                        "uri" to uri.toString(),
-                        "name" to cursor.getString(nameCol),
-                        "dateAdded" to cursor.getLong(dateCol),
-                        "size" to cursor.getLong(sizeCol),
-                        "type" to "video",
-                        "mimeType" to "video/mp4"
-                    )
-                )
-            }
-        }
-
-        return items.sortedByDescending { it["dateAdded"] as Long }
     }
 }

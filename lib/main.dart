@@ -2,7 +2,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'core/theme/app_spacing.dart';
 import 'core/theme/app_theme.dart';
-import 'screens/gallery_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/overlay_bridge.dart';
@@ -57,26 +56,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   int _tabIndex = 0;
   bool _isOverlayRunning = false;
-  bool _isRecording = false;
-  int _recordingSeconds = 0;
   bool _isLoading = false;
 
   PermissionStatus _permissions = const PermissionStatus(
     overlay: false,
     notification: false,
-    audio: false,
     batteryExempt: false,
   );
 
-  // Settings: "none" | "media" | "mic" | "media_mic"
-  String _audioMode = 'media';
   int _iconSizeDp = 56;
   double _iconAlpha = 0.9;
-  String _videoQuality = '1080p';
   String _geminiApiKey = '';
   String _answerMode = 'concise';
-
-  List<CapturedItem> _captures = [];
 
   @override
   void initState() {
@@ -104,14 +95,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _isOverlayRunning = event.isOverlayRunning;
-        _isRecording = event.isRecording;
-        _recordingSeconds = event.recordingSeconds;
       });
 
-      if (event.event == 'capture_saved') {
-        _loadCaptures();
-        _showSnack('Saved: ${event.captureName ?? ''}');
-      } else if (event.event == 'error' && event.message != null) {
+      if (event.event == 'error' && event.message != null) {
         _showSnack(event.message!);
       }
     }, onError: (_) {});
@@ -123,36 +109,22 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     try {
       final perms = await _bridge.checkPermissions();
       final state = await _bridge.getState();
-      final captures = await _bridge.listCaptures();
       final ai = await _bridge.getAiSettings();
       if (!mounted) return;
       setState(() {
         _permissions = perms;
         _isOverlayRunning = state.isOverlayRunning;
-        _isRecording = state.isRecording;
-        _recordingSeconds = state.recordingSeconds;
-        _captures = captures;
         _geminiApiKey = ai['apiKey'] ?? '';
         _answerMode = ai['answerMode'] ?? 'concise';
       });
     } catch (_) {}
   }
 
-  Future<void> _loadCaptures() async {
-    try {
-      final captures = await _bridge.listCaptures();
-      if (!mounted) return;
-      setState(() => _captures = captures);
-    } catch (_) {}
-  }
-
   Future<void> _syncSettings() async {
     try {
       await _bridge.updateSettings(
-        audioMode: _audioMode,
         iconSizeDp: _iconSizeDp,
         iconAlpha: _iconAlpha,
-        videoQuality: _videoQuality,
       );
     } catch (_) {}
   }
@@ -177,21 +149,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         await _bridge.requestNotificationPermission();
       }
 
-      final needsMic = _audioMode == 'mic' || _audioMode == 'media_mic';
-      if (needsMic && !_permissions.audio) {
-        final granted = await _bridge.requestAudioPermission();
-        if (!granted) {
-          setState(() {
-            _audioMode = _audioMode == 'media_mic' ? 'media' : 'none';
-          });
-        }
-      }
-
       final started = await _bridge.startOverlay(
-        audioMode: _audioMode,
         iconSizeDp: _iconSizeDp,
         iconAlpha: _iconAlpha,
-        videoQuality: _videoQuality,
       );
 
       if (!started) {
@@ -206,31 +166,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
-  void _showSnack(String message, {SnackBarAction? action}) {
+  void _showSnack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message), action: action));
-  }
-
-  Future<void> _handleAudioModeChanged(String value) async {
-    setState(() => _audioMode = value);
-    _syncSettings();
-
-    if ((value == 'mic' || value == 'media_mic') && !_permissions.audio) {
-      final granted = await _bridge.requestAudioPermission();
-      if (!mounted) return;
-      if (!granted) {
-        _showSnack(
-          'Microphone permission is required for Mic recording',
-          action: SnackBarAction(
-            label: 'Settings',
-            onPressed: () => _bridge.openAppSettings(),
-          ),
-        );
-      }
-      _refreshStatus();
-    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
   @override
@@ -252,91 +192,61 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ),
         ],
       ),
-      body: switch (_tabIndex) {
-        0 => HomeScreen(
-          isOverlayRunning: _isOverlayRunning,
-          isRecording: _isRecording,
-          recordingSeconds: _recordingSeconds,
-          isLoading: _isLoading,
-          permissions: _permissions,
-          onStartOrStop: _onStartOrStopPressed,
-          onRequestOverlayPermission: () =>
-              _bridge.requestOverlayPermission(),
-          onRequestNotificationPermission: () async {
-            await _bridge.requestNotificationPermission();
-            _refreshStatus();
-          },
-          onRequestAudioPermission: () async {
-            final granted = await _bridge.requestAudioPermission();
-            if (!granted) {
-              await _bridge.openAppSettings();
-            }
-            _refreshStatus();
-          },
-          onRequestBatteryExemption: () => _bridge.requestBatteryExemption(),
-        ),
-        1 => GalleryScreen(
-          captures: _captures,
-          onOpen: (item) => _bridge.openCapture(item.uri, item.mimeType),
-          onDelete: (item) async {
-            final ok = await _bridge.deleteCapture(item.uri);
-            if (ok) _loadCaptures();
-          },
-        ),
-        _ => SettingsScreen(
-          audioMode: _audioMode,
-          videoQuality: _videoQuality,
-          iconSizeDp: _iconSizeDp,
-          iconAlpha: _iconAlpha,
-          themeMode: widget.themeMode,
-          geminiApiKey: _geminiApiKey,
-          answerMode: _answerMode,
-          onAudioModeChanged: _handleAudioModeChanged,
-          onVideoQualityChanged: (val) {
-            setState(() => _videoQuality = val);
-            _syncSettings();
-          },
-          onIconSizeChanged: (val) {
-            setState(() => _iconSizeDp = val);
-            _syncSettings();
-          },
-          onIconAlphaChanged: (val) {
-            setState(() => _iconAlpha = val);
-            _syncSettings();
-          },
-          onThemeModeChanged: widget.onThemeModeChanged,
-          onGetAiStudioKey: () =>
-              _bridge.openUrl('https://aistudio.google.com/apikey'),
-          onAiSettingsChanged: (apiKey, answerMode) async {
-            setState(() {
-              _geminiApiKey = apiKey;
-              _answerMode = answerMode;
-            });
-            try {
-              await _bridge.updateAiSettings(
-                apiKey: apiKey,
-                answerMode: answerMode,
-              );
-            } catch (_) {}
-          },
-        ),
-      },
+      body: _tabIndex == 0
+          ? HomeScreen(
+              isOverlayRunning: _isOverlayRunning,
+              isLoading: _isLoading,
+              permissions: _permissions,
+              onStartOrStop: _onStartOrStopPressed,
+              onRequestOverlayPermission: () =>
+                  _bridge.requestOverlayPermission(),
+              onRequestNotificationPermission: () async {
+                await _bridge.requestNotificationPermission();
+                _refreshStatus();
+              },
+              onRequestBatteryExemption: () =>
+                  _bridge.requestBatteryExemption(),
+            )
+          : SettingsScreen(
+              iconSizeDp: _iconSizeDp,
+              iconAlpha: _iconAlpha,
+              themeMode: widget.themeMode,
+              geminiApiKey: _geminiApiKey,
+              answerMode: _answerMode,
+              onIconSizeChanged: (val) {
+                setState(() => _iconSizeDp = val);
+                _syncSettings();
+              },
+              onIconAlphaChanged: (val) {
+                setState(() => _iconAlpha = val);
+                _syncSettings();
+              },
+              onThemeModeChanged: widget.onThemeModeChanged,
+              onGetAiStudioKey: () =>
+                  _bridge.openUrl('https://aistudio.google.com/apikey'),
+              onAiSettingsChanged: (apiKey, answerMode) async {
+                setState(() {
+                  _geminiApiKey = apiKey;
+                  _answerMode = answerMode;
+                });
+                try {
+                  await _bridge.updateAiSettings(
+                    apiKey: apiKey,
+                    answerMode: answerMode,
+                  );
+                } catch (_) {}
+              },
+            ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
         onDestinationSelected: (index) {
           setState(() => _tabIndex = index);
-          if (index == 1) _loadCaptures();
         },
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.layers_outlined),
             selectedIcon: Icon(Icons.layers),
             label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.photo_library_outlined),
-            selectedIcon: Icon(Icons.photo_library),
-            label: 'Gallery',
           ),
           NavigationDestination(
             icon: Icon(Icons.settings_outlined),

@@ -11,7 +11,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -34,7 +33,7 @@ import kotlin.math.abs
 
 /**
  * Lightweight foreground service displaying a draggable floating logo bubble
- * with quick actions for Screenshot, Screen Recording, and Close.
+ * with quick actions for AI Answers and Close.
  */
 class OverlayService : Service() {
 
@@ -59,42 +58,15 @@ class OverlayService : Service() {
     private var overlayRoot: LinearLayout? = null
     private var bubbleView: LinearLayout? = null
     private var bubbleIcon: ImageView? = null
-    private var bubbleTimerText: TextView? = null
     private var menuView: LinearLayout? = null
-    private var recordMenuLabel: TextView? = null
-    private var recordMenuIcon: ImageView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var answerCardView: LinearLayout? = null
-    private var answerTitleText: TextView? = null
-    private var answerStopBtn: TextView? = null
     private var answerBodyText: TextView? = null
     private var answerCardParams: WindowManager.LayoutParams? = null
-    private var answersMenuLabel: TextView? = null
-    private var answersMenuIcon: ImageView? = null
 
     private var isMenuOpen = false
-    private var isRecording = false
-    private var isAutoAnswering = false
     private var isAnswerInFlight = false
     private var isAnswerCardHiddenByUser = false
-    private var lastFrameSignature: IntArray? = null
-    private var recordingSeconds = 0
-
-    private val autoAnswerRunnable = Runnable {
-        if (isAutoAnswering && !isAnswerInFlight) {
-            runSingleAnswerPass()
-        }
-    }
-
-    private val timerRunnable = object : Runnable {
-        override fun run() {
-            if (!isRecording) return
-            recordingSeconds += 1
-            OverlayStateBus.updateRecording(true, recordingSeconds)
-            updateBubbleAppearance()
-            mainHandler.postDelayed(this, 1000L)
-        }
-    }
 
     override fun onCreate() {
         super.onCreate()
@@ -105,15 +77,7 @@ class OverlayService : Service() {
         }
         OverlayStateBus.answerMode = prefs.getString("answer_mode", "concise") ?: "concise"
         captureManager = ScreenCaptureManager(this) {
-            // Only reset recording state if OS stopped projection during recording;
-            // keep the floating overlay alive so it never unexpectedly disappears.
-            if (isRecording) {
-                isRecording = false
-                mainHandler.removeCallbacks(timerRunnable)
-                recordingSeconds = 0
-                OverlayStateBus.updateRecording(false, 0)
-                updateBubbleAppearance()
-            }
+            // Keep the floating overlay alive if OS invalidates single-use projection
         }
         createNotificationChannel()
     }
@@ -159,10 +123,8 @@ class OverlayService : Service() {
         OverlayStateBus.updateOverlayRunning(true)
 
         if (intent?.action == ACTION_PROJECTION_REFRESHED) {
-            when (intent.getStringExtra(CapturePermissionActivity.EXTRA_PENDING_ACTION)) {
-                "screenshot" -> performScreenshot()
-                "record" -> startRecording()
-                "answers" -> performAnswers()
+            if (intent.getStringExtra(CapturePermissionActivity.EXTRA_PENDING_ACTION) == "answers") {
+                triggerManualAnalyze()
             }
         }
 
@@ -172,8 +134,6 @@ class OverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        stopAutoAnswers()
-        mainHandler.removeCallbacks(timerRunnable)
         removeOverlay()
         captureManager.releaseProjection()
         OverlayStateBus.updateOverlayRunning(false)
@@ -189,7 +149,7 @@ class OverlayService : Service() {
             alpha = OverlayStateBus.iconAlpha.coerceIn(0.1f, 1.0f)
         }
 
-        // Floating circular bubble with user's custom logo
+        // Floating circular bubble with custom logo
         val bubble = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -208,15 +168,6 @@ class OverlayService : Service() {
             setPadding(iconPad, iconPad, iconPad, iconPad)
         }
 
-        val timerText = TextView(this).apply {
-            text = "00:00"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-        }
-
         bubble.addView(
             icon,
             LinearLayout.LayoutParams(
@@ -224,15 +175,8 @@ class OverlayService : Service() {
                 LinearLayout.LayoutParams.MATCH_PARENT
             )
         )
-        bubble.addView(
-            timerText,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
 
-        // Expandable pill menu
+        // Expandable pill menu (Answers & Close)
         val menu = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -247,34 +191,14 @@ class OverlayService : Service() {
             elevation = dpToPx(6).toFloat()
         }
 
-        val screenshotBtn = createMenuButton(
-            iconRes = android.R.drawable.ic_menu_camera,
-            label = "Screenshot",
-            tint = Color.parseColor("#FF38BDF8")
-        ) {
-            toggleMenu(false)
-            performScreenshot()
-        }
-
-        val (recBtn, recIcon, recLabel) = createRecordMenuButton()
-        recordMenuIcon = recIcon
-        recordMenuLabel = recLabel
-
         val answersBtn = createMenuButton(
             iconRes = android.R.drawable.ic_menu_help,
             label = "Answers",
             tint = Color.parseColor("#FFA855F7")
         ) {
             toggleMenu(false)
-            if (isAutoAnswering) {
-                stopAutoAnswers()
-                Toast.makeText(this, "Auto-Answers stopped", Toast.LENGTH_SHORT).show()
-            } else {
-                performAnswers()
-            }
+            triggerManualAnalyze()
         }
-        answersMenuIcon = answersBtn.getChildAt(0) as? ImageView
-        answersMenuLabel = answersBtn.getChildAt(1) as? TextView
 
         val closeBtn = createMenuButton(
             iconRes = android.R.drawable.ic_menu_close_clear_cancel,
@@ -284,8 +208,6 @@ class OverlayService : Service() {
             stopServiceCleanly()
         }
 
-        menu.addView(screenshotBtn)
-        menu.addView(recBtn)
         menu.addView(answersBtn)
         menu.addView(closeBtn)
 
@@ -319,7 +241,6 @@ class OverlayService : Service() {
         overlayRoot = root
         bubbleView = bubble
         bubbleIcon = icon
-        bubbleTimerText = timerText
         menuView = menu
         layoutParams = params
     }
@@ -349,35 +270,6 @@ class OverlayService : Service() {
         container.addView(iv, LinearLayout.LayoutParams(dpToPx(24), dpToPx(24)))
         container.addView(tv)
         return container
-    }
-
-    private fun createRecordMenuButton(): Triple<LinearLayout, ImageView, TextView> {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dpToPx(10), dpToPx(4), dpToPx(10), dpToPx(4))
-            setOnClickListener {
-                toggleMenu(false)
-                if (isRecording) {
-                    stopRecording()
-                } else {
-                    startRecording()
-                }
-            }
-        }
-        val iv = ImageView(this).apply {
-            setImageResource(android.R.drawable.presence_video_online)
-            setColorFilter(Color.parseColor("#FFEF4444"))
-        }
-        val tv = TextView(this).apply {
-            text = "Record"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            gravity = Gravity.CENTER
-        }
-        container.addView(iv, LinearLayout.LayoutParams(dpToPx(24), dpToPx(24)))
-        container.addView(tv)
-        return Triple(container, iv, tv)
     }
 
     private fun attachDragAndTapListener(target: View, params: WindowManager.LayoutParams) {
@@ -448,7 +340,6 @@ class OverlayService : Service() {
         if (card.visibility == View.VISIBLE) {
             isAnswerCardHiddenByUser = true
             card.visibility = View.GONE
-            mainHandler.removeCallbacks(autoAnswerRunnable)
             if (isMenuOpen) toggleMenu(false)
         } else {
             isAnswerCardHiddenByUser = false
@@ -474,129 +365,6 @@ class OverlayService : Service() {
         startActivity(intent)
     }
 
-    private fun performScreenshot() {
-        if (!captureManager.hasProjection()) {
-            requestProjectionRefresh("screenshot")
-            return
-        }
-        val root = overlayRoot ?: return
-        root.visibility = View.GONE
-        mainHandler.postDelayed({
-            captureManager.takeScreenshot { success, info ->
-                root.visibility = View.VISIBLE
-                val msg = if (success) {
-                    "Screenshot saved: $info"
-                } else {
-                    "Screenshot failed: $info"
-                }
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-            }
-        }, 180L)
-    }
-
-    private fun performAnswers() {
-        isAutoAnswering = false
-        updateAnswersButtonAppearance()
-        triggerManualAnalyze()
-    }
-
-    private fun runSingleAnswerPass() {
-        if (!isAutoAnswering || isAnswerInFlight || isAnswerCardHiddenByUser) return
-        if (!captureManager.hasProjection()) {
-            stopAutoAnswers()
-            requestProjectionRefresh("answers")
-            return
-        }
-        val root = overlayRoot ?: return
-        isAnswerInFlight = true
-        root.visibility = View.GONE
-        answerCardView?.visibility = View.GONE
-        captureManager.flushLiveFrames()
-
-        mainHandler.postDelayed({
-            captureManager.grabLiveFrame { bitmap, error ->
-                root.visibility = View.VISIBLE
-                if (bitmap == null) {
-                    isAnswerInFlight = false
-                    showAnswerCard("Screen capture failed: ${error ?: "Unknown error"}")
-                    scheduleNextAutoAnswer()
-                    return@grabLiveFrame
-                }
-
-                val sig = computeFrameSignature(bitmap)
-                val prevSig = lastFrameSignature
-                if (prevSig != null && isFrameSimilar(prevSig, sig)) {
-                    // Screen did not change: keep current answer and wait 2s
-                    bitmap.recycle()
-                    answerCardView?.visibility = View.VISIBLE
-                    isAnswerInFlight = false
-                    scheduleNextAutoAnswer()
-                    return@grabLiveFrame
-                }
-                lastFrameSignature = sig
-
-                val loadingMsg = "Analyzing screen..."
-                showAnswerCard(loadingMsg)
-
-                AnswerEngine.analyzeScreen(
-                    bitmap = bitmap,
-                    apiKey = OverlayStateBus.geminiApiKey,
-                    answerMode = OverlayStateBus.answerMode
-                ) { _, text ->
-                    isAnswerInFlight = false
-                    if (isAutoAnswering) {
-                        if (isAnswerCardHiddenByUser) {
-                            answerBodyText?.text = text
-                        } else {
-                            showAnswerCard(text)
-                            scheduleNextAutoAnswer()
-                        }
-                    }
-                }
-            }
-        }, 120L)
-    }
-
-    private fun computeFrameSignature(bitmap: Bitmap): IntArray {
-        val grid = 24
-        val sig = IntArray(grid * grid)
-        val stepX = (bitmap.width / grid).coerceAtLeast(1)
-        val stepY = (bitmap.height / grid).coerceAtLeast(1)
-        var idx = 0
-        for (gy in 0 until grid) {
-            val y = (gy * stepY + stepY / 2).coerceAtMost(bitmap.height - 1)
-            for (gx in 0 until grid) {
-                val x = (gx * stepX + stepX / 2).coerceAtMost(bitmap.width - 1)
-                val px = bitmap.getPixel(x, y)
-                // Quantized luminance (0..31) to ignore minor anti-aliasing/cursor blink
-                val r = (px shr 16) and 0xFF
-                val g = (px shr 8) and 0xFF
-                val b = px and 0xFF
-                sig[idx++] = ((r + g + b) / 3) shr 3
-            }
-        }
-        return sig
-    }
-
-    private fun isFrameSimilar(a: IntArray, b: IntArray): Boolean {
-        if (a.size != b.size) return false
-        var diffCount = 0
-        for (i in a.indices) {
-            if (abs(a[i] - b[i]) > 1) {
-                diffCount++
-            }
-        }
-        // Consider identical only if >= 98% of sampled points match
-        return diffCount <= (a.size * 0.02).toInt()
-    }
-
-    private fun scheduleNextAutoAnswer() {
-        mainHandler.removeCallbacks(autoAnswerRunnable)
-        if (isAutoAnswering) {
-            mainHandler.postDelayed(autoAnswerRunnable, 2000L)
-        }
-    }
-
     private fun triggerManualAnalyze() {
         if (isAnswerInFlight) return
         if (OverlayStateBus.geminiApiKey.isBlank()) {
@@ -608,8 +376,6 @@ class OverlayService : Service() {
             return
         }
 
-        mainHandler.removeCallbacks(autoAnswerRunnable)
-        lastFrameSignature = null
         isAnswerCardHiddenByUser = false
         val root = overlayRoot ?: return
         isAnswerInFlight = true
@@ -626,7 +392,6 @@ class OverlayService : Service() {
                     return@grabLiveFrame
                 }
 
-                lastFrameSignature = computeFrameSignature(bitmap)
                 showAnswerCard("Analyzing screen...")
 
                 AnswerEngine.analyzeScreen(
@@ -643,30 +408,6 @@ class OverlayService : Service() {
                 }
             }
         }, 120L)
-    }
-
-    private fun stopAutoAnswers() {
-        isAutoAnswering = false
-        isAnswerInFlight = false
-        isAnswerCardHiddenByUser = false
-        lastFrameSignature = null
-        mainHandler.removeCallbacks(autoAnswerRunnable)
-        captureManager.stopLiveCaptureSession()
-        updateAnswersButtonAppearance()
-    }
-
-    private fun updateAnswersButtonAppearance() {
-        if (isAutoAnswering) {
-            answersMenuLabel?.text = "Stop AI"
-            answersMenuIcon?.setColorFilter(Color.parseColor("#FFFACC15"))
-            answerTitleText?.text = "Bakaal Answers • Live (2s)"
-            answerStopBtn?.visibility = View.VISIBLE
-        } else {
-            answersMenuLabel?.text = "Answers"
-            answersMenuIcon?.setColorFilter(Color.parseColor("#FFA855F7"))
-            answerTitleText?.text = "Bakaal Answers"
-            answerStopBtn?.visibility = View.GONE
-        }
     }
 
     private fun showAnswerCard(text: String) {
@@ -696,12 +437,11 @@ class OverlayService : Service() {
         }
 
         val title = TextView(this).apply {
-            this.text = if (isAutoAnswering) "Bakaal Answers • Live (2s)" else "Bakaal Answers"
+            this.text = "Bakaal Answers"
             setTextColor(Color.parseColor("#FFD8B4FE"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
         }
-        answerTitleText = title
 
         val analyzeBtn = TextView(this).apply {
             this.text = "Analyze"
@@ -713,19 +453,6 @@ class OverlayService : Service() {
                 triggerManualAnalyze()
             }
         }
-
-        val stopBtn = TextView(this).apply {
-            this.text = "Stop"
-            setTextColor(Color.parseColor("#FFEF4444"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dpToPx(8), dpToPx(4), dpToPx(8), dpToPx(4))
-            visibility = if (isAutoAnswering) View.VISIBLE else View.GONE
-            setOnClickListener {
-                stopAutoAnswers()
-            }
-        }
-        answerStopBtn = stopBtn
 
         val copyBtn = TextView(this).apply {
             this.text = "Copy"
@@ -749,14 +476,12 @@ class OverlayService : Service() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setPadding(dpToPx(8), dpToPx(4), dpToPx(4), dpToPx(4))
             setOnClickListener {
-                stopAutoAnswers()
                 removeAnswerCard()
             }
         }
 
         header.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(analyzeBtn)
-        header.addView(stopBtn)
         header.addView(copyBtn)
         header.addView(closeBtn)
 
@@ -844,74 +569,8 @@ class OverlayService : Service() {
             }
         }
         answerCardView = null
-        answerTitleText = null
-        answerStopBtn = null
         answerBodyText = null
         answerCardParams = null
-    }
-
-    private fun startRecording() {
-        if (!captureManager.hasProjection()) {
-            requestProjectionRefresh("record")
-            return
-        }
-        val started = captureManager.startRecording(
-            audioMode = OverlayStateBus.audioMode,
-            quality = OverlayStateBus.videoQuality
-        )
-        if (started) {
-            isRecording = true
-            recordingSeconds = 0
-            OverlayStateBus.updateRecording(true, 0)
-            updateBubbleAppearance()
-            mainHandler.postDelayed(timerRunnable, 1000L)
-            Toast.makeText(this, "Screen recording started", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun stopRecording() {
-        if (!isRecording) return
-        isRecording = false
-        mainHandler.removeCallbacks(timerRunnable)
-        val savedName = captureManager.stopRecordingIfActive()
-        recordingSeconds = 0
-        OverlayStateBus.updateRecording(false, 0)
-        updateBubbleAppearance()
-        if (savedName != null) {
-            Toast.makeText(this, "Recording saved: $savedName", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun updateBubbleAppearance() {
-        val bubble = bubbleView ?: return
-        val icon = bubbleIcon ?: return
-        val timer = bubbleTimerText ?: return
-
-        bubble.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            if (isRecording) {
-                setColor(Color.parseColor("#FFDC2626"))
-                setStroke(dpToPx(2), Color.WHITE)
-            } else {
-                setColor(Color.parseColor("#FF1E293B"))
-                setStroke(dpToPx(2), Color.parseColor("#FF38BDF8"))
-            }
-        }
-
-        if (isRecording) {
-            icon.visibility = View.GONE
-            timer.visibility = View.VISIBLE
-            val mins = recordingSeconds / 60
-            val secs = recordingSeconds % 60
-            timer.text = String.format("%02d:%02d", mins, secs)
-            recordMenuLabel?.text = "Stop"
-            recordMenuIcon?.setColorFilter(Color.parseColor("#FFFACC15"))
-        } else {
-            icon.visibility = View.VISIBLE
-            timer.visibility = View.GONE
-            recordMenuLabel?.text = "Record"
-            recordMenuIcon?.setColorFilter(Color.parseColor("#FFEF4444"))
-        }
     }
 
     private fun removeOverlay() {
@@ -926,9 +585,6 @@ class OverlayService : Service() {
     }
 
     private fun stopServiceCleanly() {
-        if (isRecording) {
-            stopRecording()
-        }
         removeOverlay()
         captureManager.releaseProjection()
         OverlayStateBus.updateOverlayRunning(false)
@@ -942,7 +598,7 @@ class OverlayService : Service() {
             "Bakaal Capture Service",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Shown while the floating capture icon is active on screen"
+            description = "Shown while the floating AI Answers icon is active on screen"
         }
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(channel)
@@ -971,7 +627,7 @@ class OverlayService : Service() {
 
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Bakaal Capture is active")
-            .setContentText("Tap the floating icon to take a screenshot or record")
+            .setContentText("Tap the floating icon to analyze questions on screen")
             .setSmallIcon(R.drawable.ic_overlay_logo)
             .setContentIntent(openPending)
             .addAction(

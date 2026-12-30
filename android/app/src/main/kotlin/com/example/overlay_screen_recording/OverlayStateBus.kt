@@ -15,27 +15,12 @@ object OverlayStateBus {
     var isOverlayRunning: Boolean = false
         private set
 
-    @Volatile
-    var isRecording: Boolean = false
-        private set
-
-    @Volatile
-    var recordingSeconds: Int = 0
-        private set
-
     // User-configurable settings passed from Flutter
-    // audioMode: "none" | "mic" | "media" | "media_mic"
-    @Volatile
-    var audioMode: String = "media"
-
     @Volatile
     var iconSizeDp: Int = 56
 
     @Volatile
     var iconAlpha: Float = 0.9f
-
-    @Volatile
-    var videoQuality: String = "1080p"
 
     @Volatile
     var geminiApiKey: String = ""
@@ -50,33 +35,7 @@ object OverlayStateBus {
 
     fun updateOverlayRunning(running: Boolean) {
         isOverlayRunning = running
-        if (!running) {
-            isRecording = false
-            recordingSeconds = 0
-        }
         emitState()
-    }
-
-    fun updateRecording(recording: Boolean, seconds: Int = 0) {
-        isRecording = recording
-        recordingSeconds = seconds
-        emitState()
-    }
-
-    fun notifyCaptureSaved(type: String, uri: String, displayName: String) {
-        mainHandler.post {
-            eventSink?.success(
-                mapOf(
-                    "event" to "capture_saved",
-                    "type" to type,
-                    "uri" to uri,
-                    "name" to displayName,
-                    "isOverlayRunning" to isOverlayRunning,
-                    "isRecording" to isRecording,
-                    "recordingSeconds" to recordingSeconds
-                )
-            )
-        }
     }
 
     fun notifyError(message: String) {
@@ -85,9 +44,7 @@ object OverlayStateBus {
                 mapOf(
                     "event" to "error",
                     "message" to message,
-                    "isOverlayRunning" to isOverlayRunning,
-                    "isRecording" to isRecording,
-                    "recordingSeconds" to recordingSeconds
+                    "isOverlayRunning" to isOverlayRunning
                 )
             )
         }
@@ -95,9 +52,7 @@ object OverlayStateBus {
 
     fun currentStateMap(): Map<String, Any> = mapOf(
         "event" to "state",
-        "isOverlayRunning" to isOverlayRunning,
-        "isRecording" to isRecording,
-        "recordingSeconds" to recordingSeconds
+        "isOverlayRunning" to isOverlayRunning
     )
 
     private fun emitState() {

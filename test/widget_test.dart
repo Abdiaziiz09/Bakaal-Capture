@@ -10,6 +10,6 @@ void main() {
     expect(find.text('Bakaal Capture'), findsOneWidget);
     expect(find.text('START'), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
-    expect(find.text('Gallery'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
   });
 }

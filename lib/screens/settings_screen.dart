@@ -1,17 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import '../core/theme/app_spacing.dart';
 
-/// Material 3 Settings screen for Appearance, AI Answers, Recording, and Floating Icon options.
+/// Material 3 Settings screen for Appearance, AI Answers, and Floating Icon options.
 class SettingsScreen extends StatefulWidget {
-  final String audioMode;
-  final String videoQuality;
   final int iconSizeDp;
   final double iconAlpha;
   final ThemeMode themeMode;
   final String geminiApiKey;
   final String answerMode;
-  final ValueChanged<String> onAudioModeChanged;
-  final ValueChanged<String> onVideoQualityChanged;
   final ValueChanged<int> onIconSizeChanged;
   final ValueChanged<double> onIconAlphaChanged;
   final ValueChanged<ThemeMode> onThemeModeChanged;
@@ -20,15 +16,11 @@ class SettingsScreen extends StatefulWidget {
 
   const SettingsScreen({
     super.key,
-    required this.audioMode,
-    required this.videoQuality,
     required this.iconSizeDp,
     required this.iconAlpha,
     required this.themeMode,
     required this.geminiApiKey,
     required this.answerMode,
-    required this.onAudioModeChanged,
-    required this.onVideoQualityChanged,
     required this.onIconSizeChanged,
     required this.onIconAlphaChanged,
     required this.onThemeModeChanged,
@@ -207,63 +199,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Recording',
-                  style: textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                Text(
-                  'Audio Source',
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                Wrap(
-                  spacing: AppSpacing.sm,
-                  runSpacing: AppSpacing.sm,
-                  children: [
-                    _audioChip(context, 'none', 'Mute', Icons.volume_off),
-                    _audioChip(context, 'media', 'Media', Icons.music_note),
-                    _audioChip(context, 'mic', 'Mic', Icons.mic),
-                    _audioChip(
-                      context,
-                      'media_mic',
-                      'Media + Mic',
-                      Icons.record_voice_over,
-                    ),
-                  ],
-                ),
-                const Divider(),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Video Quality', style: textTheme.bodyLarge),
-                    SegmentedButton<String>(
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment(value: '720p', label: Text('720p')),
-                        ButtonSegment(value: '1080p', label: Text('1080p')),
-                      ],
-                      selected: {widget.videoQuality},
-                      onSelectionChanged: (s) =>
-                          widget.onVideoQualityChanged(s.first),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: AppSpacing.md),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
                   'Floating Icon',
                   style: textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w600,
@@ -297,30 +232,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _audioChip(
-    BuildContext context,
-    String value,
-    String label,
-    IconData icon,
-  ) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final selected = widget.audioMode == value;
-
-    return ChoiceChip(
-      avatar: Icon(
-        icon,
-        size: 16,
-        color: selected
-            ? colorScheme.onSecondaryContainer
-            : colorScheme.onSurfaceVariant,
-      ),
-      label: Text(label),
-      selected: selected,
-      showCheckmark: false,
-      onSelected: (_) => widget.onAudioModeChanged(value),
     );
   }
 }
