@@ -29,9 +29,9 @@
 
 ### App Interface (Material 3)
 
-| Home & Permissions | Settings (Appearance, AI & Icon) |
-| :---: | :---: |
-| <img src="docs/screenshots/home.jpg" width="220" alt="Home Screen" /> | <img src="docs/screenshots/settings.jpg" width="220" alt="Settings Screen" /> |
+| Home & Permissions | Settings (Appearance & AI) | Settings (Icon & Answer Card) |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home.jpg" width="200" alt="Home Screen" /> | <img src="docs/screenshots/settings.jpg" width="200" alt="Settings AI & Language" /> | <img src="docs/screenshots/settings_controls.jpg" width="200" alt="Settings Icon & Answer Card" /> |
 
 ### Floating Overlay & AI Answers in Action
 
