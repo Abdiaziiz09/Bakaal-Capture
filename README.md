@@ -25,22 +25,6 @@
 
 ---
 
-## Screenshots
-
-### App Interface (Material 3)
-
-| Home & Permissions | Settings (Appearance & AI) | Settings (Icon & Answer Card) |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/home.jpg" width="200" alt="Home Screen" /> | <img src="docs/screenshots/settings.jpg" width="200" alt="Settings AI & Language" /> | <img src="docs/screenshots/settings_controls.jpg" width="200" alt="Settings Icon & Answer Card" /> |
-
-### Floating Overlay & AI Answers in Action
-
-| 1. Analyzing Screen | 2. Instant Answer | 3. Answer Verified | 4. Tap-to-Hide Card |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/answers_analyzing.jpg" width="200" alt="Analyzing Screen" /> | <img src="docs/screenshots/answers_result.jpg" width="200" alt="Answer Result" /> | <img src="docs/screenshots/answers_verified.jpg" width="200" alt="Verified on Quiz" /> | <img src="docs/screenshots/answers_hidden.jpg" width="200" alt="Hidden Answer Card" /> |
-
----
-
 ## Key Features
 
 ### 1. Floating Overlay Bubble
